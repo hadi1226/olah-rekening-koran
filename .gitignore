@@ -1,0 +1,5 @@
+node_modules/
+*.pdf
+*.xlsx
+*.zip
+test/out_*

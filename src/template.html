@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Olah Rekening Koran</title>
+<style>
+/* VOICE: a plain Windows desktop utility for bank analysts: dense, exact, nothing decorative
+   IDEA: an office form window — title bar, tabs, grey group box, white log pane, status bar
+   PICTURE: the form window itself; the white log pane fills the screen below the form
+   COLOUR and TYPE: window grey, panel grey, white panes, maroon action text; Segoe UI / Tahoma
+   LAYOUT: one window filling the viewport; tabs on top; on phones the form stacks in one column */
+:root{color-scheme:light dark;--win:light-dark(#f0f0f0,#1e1f22);--pan:light-dark(#dcdcdc,#2b2d31);--pane:light-dark(#ffffff,#141518);--ink:light-dark(#111,#e8e8e8);--mut:light-dark(#555,#a3a6ab);--bd:light-dark(#a0a0a0,#4a4d52);--mar:light-dark(#8b0000,#ff8a8a);--sel:light-dark(#cce4f7,#21405c);--ok:light-dark(#0b7a3b,#5fd38d);--bad:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--win);color:var(--ink);font:13px/1.45 "Segoe UI",Tahoma,system-ui,sans-serif;overflow-x:clip;display:flex;flex-direction:column}
+button,input,select{font:inherit;color:inherit}
+.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+:focus-visible{outline:2px solid #0078d4;outline-offset:1px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.tbar{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--pane);border-bottom:1px solid var(--bd);font-size:14px}
+.tbar svg{flex:none}
+.tbar span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tabs{display:flex;gap:2px;padding:8px 10px 0;border-bottom:1px solid var(--bd)}
+.tabs button{border:1px solid var(--bd);border-bottom:0;background:var(--win);padding:4px 12px;min-height:30px;font-size:12px;cursor:pointer;position:relative;top:1px}
+.tabs button[aria-selected=true]{background:var(--pane);font-weight:600}
+main{flex:1;display:flex;flex-direction:column;padding:10px;min-height:0}
+.pg{flex:1;display:flex;flex-direction:column;gap:10px;background:var(--pane);border:1px solid var(--bd);border-top:0;padding:10px;min-height:0}
+.pg[hidden]{display:none}
+</style>
+<div class="tbar">
+  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="1" width="11" height="15" fill="#fff" stroke="#8b0000"/><path d="M4 5h7M4 8h7M4 11h4" stroke="#8b0000"/><rect x="9" y="9" width="8" height="8" fill="#0b7a3b"/><path d="M11 13h4M13 11v4" stroke="#fff"/></svg>
+  <span>Olah Rekening Koran 1.0 - Menu Utama</span>
+</div>
+<div class="tabs" role="tablist">
+  <button role="tab" id="t1" aria-selected="true" aria-controls="pg1">ePDF</button>
+  <button role="tab" id="t2" aria-selected="false" aria-controls="pg2">Convert Result</button>
+  <button role="tab" id="t3" aria-selected="false" aria-controls="pg3">PDF Template</button>
+</div>
+
+<main>
+<style>
+.top{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr);gap:10px}
+.grp{background:var(--pan);padding:12px 14px;display:grid;grid-template-columns:110px minmax(0,1fr);gap:8px 12px;align-items:center}
+.grp>b{font-size:11.5px;font-weight:700;text-transform:none}
+.opts{display:flex;flex-wrap:wrap;gap:6px 18px}
+.opts label{display:inline-flex;align-items:center;gap:5px;font-size:12px;min-height:26px;cursor:pointer}
+.opts label.off{color:var(--mut);cursor:not-allowed}
+input[type=radio],input[type=checkbox]{accent-color:#0078d4;width:15px;height:15px;margin:0}
+.path{display:flex;gap:8px}
+.path input{flex:1;height:26px;border:0;border-bottom:1px solid var(--bd);background:var(--pane);padding:0 6px;font-size:12px}
+.btn{border:1px solid var(--bd);background:var(--pane);min-height:28px;padding:0 14px;font-size:12px;cursor:pointer;border-radius:2px}
+.btn:hover{background:var(--sel)}.btn:disabled{opacity:.5;cursor:default;background:var(--pane)}
+.btn.mar{color:var(--mar);font-weight:700;width:122px}
+.dots{width:38px;color:#0078d4;border-color:#0078d4}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.hint{grid-column:2;font-size:11.5px;color:var(--mut)}
+.brand{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:center;align-content:center;padding:6px 4px}
+.brand h1{margin:0;font-size:20px;line-height:1.1;color:var(--mar);font-weight:700}
+.brand p{grid-column:1/-1;margin:0;font-size:11.5px;color:var(--mut)}
+.log{flex:1;min-height:260px;border:1px solid var(--bd);border-top:2px solid #5a5a5a;background:var(--pane);overflow:auto;padding:8px 10px;font:12px/1.55 Consolas,"Cascadia Mono",ui-monospace,monospace}
+.log div{white-space:pre-wrap;overflow-wrap:anywhere}
+.log .e{color:var(--bad)}.log .o{color:var(--ok)}.log .m{color:var(--mut)}
+.prog{height:4px;background:var(--pan);overflow:hidden}.prog i{display:block;height:100%;width:0;background:#06b025;transition:width .15s}
+@media(max-width:760px){.top{grid-template-columns:1fr}.brand{order:-1}.grp{grid-template-columns:1fr}.hint{grid-column:1}body{font-size:14px}.opts label{font-size:14px;min-height:36px}.btn{min-height:40px;font-size:14px}.path input{height:38px;font-size:14px}input[type=radio]{width:20px;height:20px}}
+</style>
+<section class="pg" id="pg1" role="tabpanel">
+  <div class="top">
+    <div class="grp">
+      <b>CONVERT TYPE</b>
+      <div class="opts"><label><input type="radio" name="ct" value="bulk" checked> BULK FILE</label><label><input type="radio" name="ct" value="single"> SINGLE FILE</label></div>
+      <b>FILE PATH</b>
+      <div class="path"><input id="fp" readonly placeholder="Belum ada file dipilih" aria-label="File terpilih"><button class="btn dots" id="browse" title="Pilih PDF" aria-label="Pilih PDF">:::</button></div>
+      <b>RESULT TYPE</b>
+      <div class="opts" id="rtOpts">
+        <label><input type="radio" name="rt" value="ALL" checked> ALL</label>
+        <label><input type="radio" name="rt" value="SME"> SME</label>
+        <label><input type="radio" name="rt" value="BB"> BB</label>
+        <label class="off" title="Format MCP belum tersedia"><input type="radio" name="rt" value="MCP" disabled> MCP</label>
+        <label><input type="radio" name="rt" value="CONVERT"> CONVERT ONLY</label>
+      </div>
+      <span></span>
+      <div class="acts"><button class="btn mar" id="close">Close</button><button class="btn mar" id="proc" disabled>Process</button></div>
+      <div class="hint" id="hint">Please select the file you want to convert and then click the process button.</div>
+    </div>
+    <div class="brand">
+      <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="34" fill="#8b0000"/><circle cx="36" cy="36" r="30" fill="#f3c623"/><rect x="21" y="15" width="24" height="32" rx="2" fill="#fff" stroke="#111" stroke-width="2"/><path d="M26 23h14M26 29h14M26 35h9" stroke="#111" stroke-width="2"/><rect x="33" y="35" width="20" height="20" rx="2" fill="#0b7a3b" stroke="#111" stroke-width="2"/><path d="M38 40l10 10M48 40L38 50" stroke="#fff" stroke-width="2.4"/></svg>
+      <h1>Olah Rekening Koran v1.0</h1>
+      <p>Aplikasi untuk mengubah PDF rekening koran menjadi Excel siap analisa: Data_SME, Data_BB, netting, per bulan dan SRH. File diproses di perangkat ini, tidak dikirim ke server.</p>
+    </div>
+  </div>
+  <div class="prog"><i id="pb"></i></div>
+  <div class="log" id="log" aria-live="polite"></div>
+  <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+</section>
+
+<style>
+.rbar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;background:var(--pan);padding:8px 10px}
+.rbar select{height:28px;border:1px solid var(--bd);background:var(--pane);font-size:12px;max-width:100%}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px 16px;padding:4px 2px}
+.facts b{display:block;font-size:11px;color:var(--mut);font-weight:600}
+.facts span{font-weight:600;overflow-wrap:anywhere}
+.ok{color:var(--ok)}.no{color:var(--bad)}
+.grid{overflow:auto;border:1px solid var(--bd);background:var(--pane)}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th,td{padding:4px 8px;border:1px solid light-dark(#d4d4d4,#3a3c40);vertical-align:top}
+th{background:var(--win);font-weight:600;text-align:left;position:sticky;top:0;z-index:1}
+th.num{text-align:right}
+tr.tot td{font-weight:700;background:var(--win)}
+.sub{display:flex;gap:2px;margin-top:4px}
+.sub button{border:1px solid var(--bd);background:var(--win);padding:3px 12px;font-size:12px;cursor:pointer;min-height:28px}
+.sub button[aria-selected=true]{background:var(--pane);font-weight:600}
+.flt{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.flt input[type=search],.flt select{height:28px;border:1px solid var(--bd);background:var(--pane);font-size:12px;padding:0 6px}
+.flt input[type=search]{flex:1 1 200px}
+td.d small{display:block;color:var(--mut);font-size:11px;overflow-wrap:anywhere}
+tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
+.why{display:block;font-size:11px;color:var(--ok)}
+.cnt{font-size:12px;color:var(--mut)}
+.tall{max-height:58vh}
+.empty{padding:30px;text-align:center;color:var(--mut)}
+@media(max-width:760px){table{font-size:13px}.hs{display:none}.rbar select,.flt input[type=search],.flt select{height:38px;font-size:14px}.sub button{min-height:38px;font-size:14px}
+#txT thead{display:none}#txT tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"dt n ni" "d d d" "am am am";gap:2px 12px;padding:8px;border-bottom:1px solid var(--bd)}
+#txT td{border:0;padding:0}#txT td.dt{grid-area:dt;text-align:left;color:var(--mut)}#txT td.d{grid-area:d}#txT td.n{grid-area:n}#txT td.ni{grid-area:ni}
+#txT td.am{grid-column:1/-1;grid-row:3;text-align:left;font-weight:600}#txT td.am:empty{display:none}#txT td.db::before{content:"Debet ";color:var(--bad)}#txT td.cr::before{content:"Kredit ";color:var(--ok)}
+#txT td.n,#txT td.ni{display:flex;align-items:center;gap:4px}#txT td.n::before{content:"N";color:var(--mut)}#txT td.ni::before{content:"NI";color:var(--mut)}#txT input{width:22px;height:22px}}
+</style>
+<section class="pg" id="pg2" role="tabpanel" hidden>
+  <div class="empty" id="noRes">Belum ada hasil. Pilih PDF di tab ePDF lalu klik Process.</div>
+  <div id="resWrap" hidden>
+    <div class="rbar">
+      <label>File: <select id="selF"></select></label>
+      <button class="btn mar" id="resave" style="width:auto">Simpan ulang Excel</button>
+      <button class="btn" id="reset">Kembalikan netting otomatis</button>
+      <span class="cnt" id="msg" role="status"></span>
+    </div>
+    <div class="facts" id="facts"></div>
+    <div class="grid"><table id="mon"></table></div>
+    <div class="sub" role="tablist"><button id="s1" aria-selected="true">Transaksi</button><button id="s2" aria-selected="false">Counterparty</button></div>
+    <div id="sp1">
+      <div class="flt"><input type="search" id="q" placeholder="Cari keterangan / nama" aria-label="Cari"><select id="fm" aria-label="Bulan"></select>
+        <select id="fk" aria-label="Jenis"><option value="">Debet & kredit</option><option value="D">Debet</option><option value="C">Kredit</option><option value="N">Yang dinetting</option></select><span class="cnt" id="cnt"></span></div>
+      <div class="grid tall"><table id="txT"></table></div>
+    </div>
+    <div id="sp2" hidden>
+      <div class="flt"><input type="search" id="q2" placeholder="Cari counterparty" aria-label="Cari counterparty"></div>
+      <div class="grid tall"><table id="cpT"></table></div>
+    </div>
+  </div>
+</section>
+
+<section class="pg" id="pg3" role="tabpanel" hidden>
+  <div class="grid"><table>
+    <thead><tr><th>Bank</th><th>Template PDF</th><th>Status</th><th>Catatan</th></tr></thead>
+    <tbody>
+      <tr><td>BNI</td><td>Transaction Inquiry (Account Information)</td><td class="ok">Aktif</td><td>PDF digital. Mutasi beberapa bulan dalam satu PDF didukung.</td></tr>
+      <tr><td>BRI</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF untuk dibuatkan pembacanya.</td></tr>
+      <tr><td>Mandiri</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
+      <tr><td>BCA</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
+    </tbody></table></div>
+  <div class="grid" style="padding:10px 12px"><b>Result type</b>
+    <div>ALL: File_Info, Data_Ori, Data_SME, sheet per bulan, Data_BB, SRH.</div>
+    <div>SME: File_Info, Data_SME, sheet per bulan, SRH.</div>
+    <div>BB: File_Info, Data_BB, SRH.</div>
+    <div>CONVERT ONLY: File_Info, Data_Ori (hasil baca PDF apa adanya).</div>
+    <div>MCP: belum tersedia, perlu contoh format.</div>
+    <div style="margin-top:8px"><b>Netting otomatis</b>: biaya transaksi, biaya admin, jasa giro/bunga, pajak, dan pindah buku ke/dari rekening atas nama nasabah sendiri. Transaksi lain dinilai sendiri di tab Convert Result.</div>
+  </div>
+</section>
+</main>
+
+<style>
+.sbar{display:flex;flex-wrap:wrap;gap:4px 16px;padding:3px 10px;border-top:1px solid var(--bd);background:var(--win);font-size:12px}
+</style>
+<footer class="sbar"><span id="clock"></span><span class="m">(diproses di perangkat ini)</span><span id="libs"></span></footer>
+
+<script src="vendor/pdf.min.js"></script>
+<script src="vendor/pdf.worker.min.js"></script>
+<script src="vendor/exceljs.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
+<script>
+/*CORE*/
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rp = v => (v || 0).toLocaleString('id-ID', {maximumFractionDigits: 0});
+const rp2 = v => (v || 0).toLocaleString('id-ID', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const fd = d => d ? String(d.d).padStart(2,'0') + '/' + String(d.m).padStart(2,'0') + '/' + d.y : '';
+const p2 = n => String(n).padStart(2, '0');
+const stamp = (d = new Date()) => p2(d.getDate()) + '/' + p2(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+let files = [], results = [], cur = null, dlApi = null, busy = false;
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { dlApi = d; }).catch(() => {});
+
+const tick = () => { $('clock').textContent = stamp(); }; tick(); setInterval(tick, 1000);
+if (!window.pdfjsLib || !window.ExcelJS) $('libs').textContent = 'Pustaka belum termuat, periksa koneksi lalu muat ulang';
+
+function tab(n) { [1,2,3].forEach(i => { $('t' + i).setAttribute('aria-selected', i === n); $('pg' + i).hidden = i !== n; }); }
+[1,2,3].forEach(i => $('t' + i).addEventListener('click', () => tab(i)));
+
+function log(msg, cls) { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = '[' + stamp().slice(11) + '] ' + msg; $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight; }
+const radio = n => document.querySelector('input[name=' + n + ']:checked').value;
+
+$('browse').addEventListener('click', () => { $('file').multiple = radio('ct') === 'bulk'; $('file').click(); });
+document.querySelectorAll('input[name=ct]').forEach(r => r.addEventListener('change', () => { if (radio('ct') === 'single' && files.length > 1) { files = files.slice(0, 1); showFiles(); } }));
+$('file').addEventListener('change', ev => { files = [...ev.target.files].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'); if (radio('ct') === 'single') files = files.slice(0, 1); ev.target.value = ''; showFiles(); });
+function showFiles() {
+  $('fp').value = files.map(f => f.name).join('; ');
+  $('proc').disabled = !files.length || busy;
+  if (files.length) log(files.length + ' file dipilih: ' + files.map(f => f.name).join(', '), 'm');
+}
+$('close').addEventListener('click', () => { if (busy) return; files = []; $('fp').value = ''; $('proc').disabled = true; $('log').textContent = ''; $('pb').style.width = '0'; });
+
+async function save(name, blob) {
+  if (dlApi) { await dlApi.save({filename: name, data: blob}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+const XT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const outName = (fn, rt) => (fn.replace(/\.pdf$/i, '') || 'rekening').replace(/[^\w\- .]+/g, ' ').trim() + ' (' + rt.toLowerCase() + ').xlsx';
+async function book(r, rt) {
+  const wb = RK.buildWorkbook(window.ExcelJS, r.res, {fileName: r.fileName, created: stamp(), resultType: rt});
+  return wb.xlsx.writeBuffer();
+}
+function saveErr(e) {
+  const c = e && e.code;
+  if (c === 'declined') return 'Penyimpanan dibatalkan.';
+  if (c === 'host_unavailable') return 'Aplikasi ini tidak bisa menyimpan file di sini. Buka lewat browser atau komputer.';
+  return 'Gagal menyimpan: ' + (e && e.message || c || e);
+}
+
+$('proc').addEventListener('click', async () => {
+  if (!files.length || busy) return;
+  if (!window.pdfjsLib || !window.ExcelJS) { log('Pustaka belum termuat. Periksa koneksi internet lalu muat ulang halaman.', 'e'); return; }
+  busy = true; $('proc').disabled = true; $('close').disabled = true;
+  const rt = radio('rt'); results = [];
+  log('Mulai proses ' + files.length + ' file, result type ' + (rt === 'CONVERT' ? 'CONVERT ONLY' : rt));
+  for (let k = 0; k < files.length; k++) {
+    const f = files[k];
+    log('(' + (k + 1) + '/' + files.length + ') Membaca ' + f.name);
+    try {
+      const buf = new Uint8Array(await f.arrayBuffer());
+      const pages = await RK.extractPages(window.pdfjsLib, buf, (i, n) => { $('pb').style.width = ((k + i / n) / files.length * 100) + '%'; });
+      const res = RK.parseBNI(pages);
+      res.txns.forEach(t => { t.auto = t.net; t.autoReason = t.netReason; });
+      const c = res.checks, P = res.periods;
+      log('    Rekening ' + res.meta.account + ' / ' + res.meta.name);
+      log('    Periode ' + RK.fmtD(P[0] && P[0].start) + ' - ' + RK.fmtD(P[P.length - 1] && P[P.length - 1].end) + ', ' + pages.length + ' halaman, ' + res.txns.length + ' transaksi');
+      log('    Cek saldo berjalan: ' + (c.balanceOk ? 'COCOK' : 'SELISIH di ' + c.badRows.length + ' baris'), c.balanceOk ? 'o' : 'e');
+      log('    Cek total vs header PDF: ' + (c.totalsOk ? 'COCOK' : 'ADA SELISIH'), c.totalsOk ? 'o' : 'e');
+      log('    Netting otomatis: ' + res.txns.filter(t => t.net).length + ' transaksi');
+      results.push({fileName: f.name, res});
+    } catch (e) {
+      log('    GAGAL: ' + (String(e && e.message) === 'FORMAT' ? 'format belum didukung (tabel BNI Transaction Inquiry tidak ditemukan, atau PDF hasil scan)' : (e && e.message || e)), 'e');
+    }
+  }
+  $('pb').style.width = '100%';
+  if (results.length) {
+    try {
+      if (results.length === 1) {
+        const r = results[0], name = outName(r.fileName, rt);
+        log('Menyusun Excel ' + name);
+        await save(name, new Blob([await book(r, rt)], {type: XT}));
+        log('Selesai. Excel disimpan: ' + name, 'o');
+      } else {
+        const zip = new JSZip();
+        for (const r of results) { zip.file(outName(r.fileName, rt), await book(r, rt)); log('Menyusun ' + outName(r.fileName, rt)); }
+        const name = 'hasil olah ' + stamp().slice(0, 10).replace(/\//g, '-') + '.zip';
+        await save(name, await zip.generateAsync({type: 'blob'}));
+        log('Selesai. ' + results.length + ' Excel disimpan dalam ' + name, 'o');
+      }
+    } catch (e) { log(saveErr(e), 'e'); }
+    log('Periksa dan ubah netting di tab Convert Result, lalu klik Simpan ulang Excel.', 'm');
+    $('selF').innerHTML = results.map((r, i) => '<option value="' + i + '">' + esc(r.fileName) + '</option>').join('');
+    pick(0);
+  }
+  busy = false; $('proc').disabled = !files.length; $('close').disabled = false;
+});
+
+function pick(i) {
+  cur = results[i]; $('noRes').hidden = !!cur; $('resWrap').hidden = !cur; if (!cur) return;
+  $('fm').innerHTML = '<option value="">Semua bulan</option>' + cur.res.periods.map(p => '<option value="' + p.idx + '">' + esc(RK.periodLabel(p)) + '</option>').join('');
+  $('msg').textContent = ''; renderAll();
+}
+$('selF').addEventListener('change', e => pick(+e.target.value));
+function renderAll() { renderFacts(); renderMonths(); renderTx(); renderCp(); }
+
+function renderFacts() {
+  const res = cur.res, m = res.meta, c = res.checks, P = res.periods;
+  const F = [['Rekening', m.account + ' (' + m.currency + ')'], ['Nama', m.name], ['Periode', fd(P[0] && P[0].start) + ' – ' + fd(P[P.length-1] && P[P.length-1].end)],
+    ['Transaksi', res.txns.length + ' baris'], ['Saldo berjalan', c.balanceOk ? 'Cocok' : 'Selisih ' + c.badRows.length + ' baris', c.balanceOk], ['Total vs header', c.totalsOk ? 'Cocok' : 'Ada selisih', c.totalsOk]];
+  $('facts').innerHTML = F.map(f => '<div><b>' + esc(f[0]) + '</b><span' + (f.length > 2 ? ' class="' + (f[2] ? 'ok' : 'no') + '"' : '') + '>' + esc(f[1]) + '</span></div>').join('');
+}
+function renderMonths() {
+  const S = RK.summary(cur.res), n = S.length || 1;
+  const T = S.reduce((a, s) => { for (const k in s) if (k !== 'label') a[k] = (a[k] || 0) + s[k]; return a; }, {});
+  const row = (s, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + esc(s.label) + '</td><td class="num hs">' + rp(s.fd) + '</td><td class="num hs">' + rp(s.nd) + '</td><td class="num hs">' + rp(s.nnd) + '</td><td class="num">' + rp(s.nd - s.nnd) + '</td><td class="num hs">' + rp(s.fk) + '</td><td class="num hs">' + rp(s.nk) + '</td><td class="num hs">' + rp(s.nnk) + '</td><td class="num">' + rp(s.nk - s.nnk) + '</td></tr>';
+  const avg = {label: 'Rata-rata/bln'}; for (const k in T) avg[k] = T[k] / n;
+  $('mon').innerHTML = '<thead><tr><th>Bulan</th><th class="num hs">Frek D</th><th class="num hs">Debet</th><th class="num hs">Netting D</th><th class="num">Debet netto</th><th class="num hs">Frek K</th><th class="num hs">Kredit</th><th class="num hs">Netting K</th><th class="num">Kredit netto</th></tr></thead><tbody>' +
+    S.map(s => row(s)).join('') + row(Object.assign({label: 'Total'}, T), 'tot') + row(avg, 'tot') + '</tbody>';
+}
+function renderTx() {
+  const res = cur.res, q = $('q').value.trim().toUpperCase(), fm = $('fm').value, fk = $('fk').value, rows = [];
+  res.txns.forEach((t, i) => {
+    if (fm !== '' && t.period !== +fm) return;
+    if (fk === 'D' && !t.debit) return; if (fk === 'C' && !t.credit) return; if (fk === 'N' && !t.net) return;
+    if (q && (t.desc + ' ' + t.cp).toUpperCase().indexOf(q) < 0) return;
+    rows.push('<tr data-i="' + i + '"' + (t.net ? ' class="isnet"' : '') + '><td class="num dt">' + fd(t.date) + '</td><td class="d"><b>' + esc(t.cp) + '</b><small>' + esc(t.desc) + '</small>' + (t.netReason ? '<span class="why">' + esc(t.netReason) + '</span>' : '') + '</td><td class="num am db">' + (t.debit ? rp2(t.debit) : '') + '</td><td class="num am cr">' + (t.credit ? rp2(t.credit) : '') + '</td><td class="num hs">' + rp2(t.balance) + '</td><td class="n"><input type="checkbox" data-k="net"' + (t.net ? ' checked' : '') + ' aria-label="Netting"></td><td class="ni"><input type="checkbox" data-k="neg"' + (t.neg ? ' checked' : '') + ' aria-label="Negative info"></td></tr>');
+  });
+  $('cnt').textContent = rows.length + ' transaksi';
+  $('txT').innerHTML = '<thead><tr><th>Tanggal</th><th>Counterparty / Keterangan</th><th class="num">Debet</th><th class="num">Kredit</th><th class="num hs">Saldo</th><th title="Netting">N</th><th title="Negative info">NI</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+}
+function renderCp() {
+  const m = new Map(), q = $('q2').value.trim().toUpperCase();
+  cur.res.txns.forEach(t => { let s = m.get(t.cp); if (!s) { s = {name: t.cp, fd: 0, nd: 0, fk: 0, nk: 0, n: 0, net: 0}; m.set(t.cp, s); } s.n++; if (t.net) s.net++; if (t.debit) { s.fd++; s.nd += t.debit; } if (t.credit) { s.fk++; s.nk += t.credit; } });
+  const L = [...m.values()].filter(s => !q || s.name.toUpperCase().indexOf(q) >= 0).sort((a, b) => (b.nd + b.nk) - (a.nd + a.nk));
+  $('cpT').innerHTML = '<thead><tr><th>Counterparty</th><th class="num hs">Frek D</th><th class="num">Debet</th><th class="num hs">Frek K</th><th class="num">Kredit</th><th>Netting semua</th></tr></thead><tbody>' +
+    L.map(s => '<tr><td>' + esc(s.name) + '</td><td class="num hs">' + s.fd + '</td><td class="num">' + rp(s.nd) + '</td><td class="num hs">' + s.fk + '</td><td class="num">' + rp(s.nk) + '</td><td><input type="checkbox" data-cp="' + esc(s.name) + '"' + (s.net === s.n ? ' checked' : '') + (s.net > 0 && s.net < s.n ? ' data-mixed="1"' : '') + ' aria-label="Netting semua ' + esc(s.name) + '"></td></tr>').join('') + '</tbody>';
+  document.querySelectorAll('#cpT input[data-mixed]').forEach(x => x.indeterminate = true);
+}
+const setNet = (t, on) => { t.net = on; t.netReason = on ? (t.auto ? t.autoReason : 'Manual') : ''; };
+$('txT').addEventListener('change', ev => {
+  const x = ev.target, tr = x.closest('tr'); if (!tr) return;
+  const t = cur.res.txns[+tr.dataset.i];
+  if (x.dataset.k === 'net') { setNet(t, x.checked); tr.classList.toggle('isnet', t.net); const w = tr.querySelector('.why'); if (w) w.remove(); if (t.netReason) tr.querySelector('td.d').insertAdjacentHTML('beforeend', '<span class="why">' + esc(t.netReason) + '</span>'); }
+  else t.neg = x.checked;
+  renderMonths(); renderCp();
+});
+$('cpT').addEventListener('change', ev => { const name = ev.target.dataset.cp; if (name == null) return; cur.res.txns.forEach(t => { if (t.cp === name) setNet(t, ev.target.checked); }); renderMonths(); renderTx(); renderCp(); });
+['q','fm','fk'].forEach(id => $(id).addEventListener('input', renderTx));
+$('q2').addEventListener('input', renderCp);
+function sub(n) { $('s1').setAttribute('aria-selected', n === 1); $('s2').setAttribute('aria-selected', n === 2); $('sp1').hidden = n !== 1; $('sp2').hidden = n !== 2; }
+$('s1').addEventListener('click', () => sub(1)); $('s2').addEventListener('click', () => sub(2));
+$('reset').addEventListener('click', () => { cur.res.txns.forEach(t => { t.net = t.auto; t.netReason = t.autoReason; }); renderMonths(); renderTx(); renderCp(); $('msg').textContent = 'Netting dikembalikan ke aturan otomatis.'; });
+$('resave').addEventListener('click', async () => {
+  if (!cur) return;
+  const rt = radio('rt'), name = outName(cur.fileName, rt), b = $('resave');
+  b.disabled = true; $('msg').textContent = 'Menyusun Excel…';
+  try { await save(name, new Blob([await book(cur, rt)], {type: XT})); $('msg').textContent = 'Tersimpan: ' + name; log('Excel disimpan ulang: ' + name, 'o'); }
+  catch (e) { $('msg').textContent = saveErr(e); }
+  finally { b.disabled = false; }
+});
+log('Siap. Pilih PDF dengan tombol ::: lalu klik Process.', 'm');
+}
+</script>
+</body>
+</html>

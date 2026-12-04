@@ -1,0 +1,15 @@
+{
+  "name": "olah-rekening-koran",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PDF rekening koran -> Excel (Data_SME, Data_BB, netting, per bulan, SRH). Diproses di browser.",
+  "scripts": {
+    "build": "python build.py",
+    "test": "node test/run-test.js"
+  },
+  "devDependencies": {
+    "exceljs": "4.4.0",
+    "jszip": "3.10.1",
+    "pdfjs-dist": "3.11.174"
+  }
+}

@@ -1,0 +1,476 @@
+/* RK core: parse BNI "Transaction Inquiry" PDF -> transactions -> Excel. Shared by browser and Node tests. */
+var RK = (function () {
+  'use strict';
+  var MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+  var BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  var AMT = /^-?[\d,]+\.\d{2}$/;
+  var num = function (s) { return Math.round(parseFloat(String(s).replace(/,/g, '')) * 100) / 100; };
+  var r2 = function (v) { return Math.round(v * 100) / 100; };
+
+  async function extractPages(pdfjsLib, data, onProgress) {
+    var doc = await pdfjsLib.getDocument({ data: data, verbosity: 0 }).promise;
+    var pages = [];
+    for (var p = 1; p <= doc.numPages; p++) {
+      var page = await doc.getPage(p);
+      var vp = page.getViewport({ scale: 1 });
+      var tc = await page.getTextContent();
+      var items = [];
+      tc.items.forEach(function (it) {
+        var s = (it.str || '').trim();
+        if (!s) return;
+        items.push({ x: it.transform[4], y: vp.height - it.transform[5], w: it.width, s: s });
+      });
+      pages.push({ width: vp.width, height: vp.height, items: items });
+      if (onProgress) onProgress(p, doc.numPages);
+    }
+    return pages;
+  }
+
+  function parseDMY(s) { var m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s); return m ? { y: +m[3], m: +m[2], d: +m[1] } : null; }
+  function parseDMonY(s) { var m = /(\d{2})-([A-Za-z]{3})-(\d{4})/.exec(s); return m ? { y: +m[3], m: MON[m[2]] + 1, d: +m[1] } : null; }
+  function key(d) { return d.y * 10000 + d.m * 100 + d.d; }
+
+  function parseBNI(pages) {
+    var meta = null, periods = [], periodByKey = {}, txns = [], last = null, found = false;
+    pages.forEach(function (pg, pi) {
+      var sx = pg.width / 842;
+      var hdr = pg.items.find(function (i) { return i.s === 'No.' && i.x < 60 * sx; });
+      if (!hdr) return;
+      found = true;
+      var hy = hdr.y;
+      // header block: label at left, value at x>=215 on (almost) the same line
+      var h = {};
+      var labs = pg.items.filter(function (i) { return i.y < hy - 3 && i.x < 190 * sx && /^(Account|Period|Beginning|Total)/.test(i.s); });
+      var vals = pg.items.filter(function (i) { return i.y < hy - 3 && i.x >= 215 * sx && i.s !== ':'; });
+      labs.forEach(function (l) {
+        var v = vals.filter(function (x) { return Math.abs(x.y - l.y) < 6 * sx; }).sort(function (a, b) { return a.x - b.x; }).map(function (x) { return x.s; }).join(' ');
+        if (v) h[l.s.replace(/\s*:$/, '').replace(/\s+/g, ' ')] = v;
+      });
+      var perStr = h['Period'] || '';
+      var ps = perStr.split(/\s+-\s+/);
+      var start = parseDMonY(ps[0] || ''), end = parseDMonY(ps[1] || '');
+      if (!meta && h['Account']) {
+        var am = /^(\S+)\s*\/\s*(.*?)\s*(?:\(\s*([A-Z]{3})\s*\))?$/.exec(h['Account']);
+        meta = { account: am ? am[1] : h['Account'], name: am ? am[2] : '', currency: am && am[3] ? am[3] : 'IDR', bank: 'BNI' };
+      }
+      var pk = start ? key(start) : 'p' + pi;
+      if (!periodByKey[pk]) {
+        periodByKey[pk] = { start: start, end: end, begin: num(h['Beginning Balance'] || 0), totDebit: num(h['Total Debit'] || 0), totCredit: num(h['Total Credit'] || 0), idx: periods.length };
+        periods.push(periodByKey[pk]);
+      }
+      var per = periodByKey[pk];
+      // body
+      var body = pg.items.filter(function (i) { return i.y > hy + 4 * sx; });
+      var col = function (i) {
+        var x = i.x / sx, r = (i.x + i.w) / sx;
+        if (x < 50) return 'no';
+        if (x < 145) return 'date';
+        if (x < 238) return 'branch';
+        if (x < 305) return 'journal';
+        if (x >= 720) return 'bal';
+        if (x >= 675 && /^[CD]$/.test(i.s)) return 'dc';
+        if (AMT.test(i.s) && r > 600) return 'amt';
+        return 'desc';
+      };
+      var anchors = body.filter(function (i) { return col(i) === 'no' && /^\d+$/.test(i.s); }).sort(function (a, b) { return a.y - b.y; });
+      var recs = anchors.map(function (a) { return { no: +a.s, y: a.y, per: per, page: pi + 1, parts: { date: [], branch: [], journal: [], desc: [], amt: [], dc: [], bal: [] } }; });
+      body.sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (i) {
+        var c = col(i);
+        if (c === 'no' && /^\d+$/.test(i.s)) return;
+        var tgt = null;
+        for (var k = recs.length - 1; k >= 0; k--) if (recs[k].y <= i.y + 2.5 * sx) { tgt = recs[k]; break; }
+        if (!tgt) tgt = last; // continuation from previous page
+        if (!tgt) return;
+        (tgt.parts[c] || tgt.parts.desc).push(i.s);
+      });
+      recs.forEach(function (r) { txns.push(r); });
+      if (recs.length) last = recs[recs.length - 1];
+    });
+    if (!found) throw new Error('FORMAT');
+    var out = txns.map(function (r) {
+      var p = r.parts, date = null, time = '';
+      p.date.forEach(function (s) { var d = parseDMY(s); if (d && !date) date = d; else if (/^\d{2}\.\d{2}\.\d{2}$/.test(s)) time = s.replace(/\./g, ':'); });
+      var desc = p.desc.join(' ').replace(/\s+/g, ' ').trim();
+      var dc = p.dc[0] || '';
+      var amount = p.amt.length ? num(p.amt[0]) : 0;
+      return {
+        no: r.no, page: r.page, period: r.per.idx, date: date, time: time,
+        branch: p.branch.join(' ').replace(/\s+/g, ' ').trim(), journal: p.journal.join(' '), desc: desc,
+        debit: dc === 'D' ? amount : 0, credit: dc === 'C' ? amount : 0, dc: dc,
+        balance: p.bal.length ? num(p.bal[0]) : null
+      };
+    });
+    var res = { meta: meta || { account: '', name: '', currency: 'IDR', bank: 'BNI' }, periods: periods, txns: out };
+    enrich(res);
+    res.checks = validate(res);
+    return res;
+  }
+
+  /* ---------- counterparty, netting, negative info ---------- */
+  var TITLES = /^(?:Sdri|Sdr|Sdra|Ibu|Bpk|Bapak|Saudara|Saudari|Tn|Ny|Nn|Mr|Mrs|Ms)\.?\s+/i;
+  function clean(n) {
+    return n.replace(/nullnull/gi, '').replace(/\s+Transfer ke .*$/i, '').replace(/\s+Lainnya\b.*$/i, '').replace(/\s+-\s*$/, '').replace(/\s+/g, ' ').trim();
+  }
+  function counterparty(t) {
+    var d = t.desc.toUpperCase();
+    if (/^BY TRX/.test(d)) return { name: 'BIAYA TRANSFER', acct: '' };
+    if (/JASA GIRO|^BUNGA/.test(d)) return { name: 'JASA GIRO/BUNGA', acct: '' };
+    if (/^PPH\b|PAJAK/.test(d)) return { name: 'PAJAK (PPH)', acct: '' };
+    if (/BIAYA ADM/.test(d)) return { name: 'BIAYA ADMIN REKENING', acct: '' };
+    if (/SETOR TUNAI \|/.test(d) && !/PEMINDAHAN/.test(d)) return { name: 'SETOR TUNAI - ' + clean(t.desc.split('|').slice(1).join(' ')).toUpperCase(), acct: '' };
+    if (/^KREDIT LAIN-LAIN|^DEBET LAIN-LAIN/.test(d)) {
+      var rest = t.desc.split('|').slice(1).join(' ').replace(/^\s*\d+\s+/, '').split('/')[0];
+      return { name: clean(rest).toUpperCase() || d.split('|')[0].trim(), acct: '' };
+    }
+    var parts = t.desc.split('|').map(function (s) { return s.trim(); });
+    var pi = -1;
+    for (var i = 0; i < parts.length; i++) if (/PEMINDAHAN (DARI|KE)/i.test(parts[i])) { pi = i; break; }
+    if (pi >= 0) {
+      var m = /PEMINDAHAN (?:DARI|KE)\s+(\d{5,})?\s*(.*)$/i.exec(parts[pi]);
+      var acct = m && m[1] ? m[1] : '';
+      var nm = m ? clean(m[2].replace(TITLES, '')) : '';
+      if (!/[A-Za-z]{2}/.test(nm)) {
+        // echannel layout: acct | card | name
+        nm = '';
+        for (var j = pi + 1; j < parts.length; j++) {
+          var c = clean(parts[j].replace(TITLES, ''));
+          if (/[A-Za-z]{2}/.test(c) && !/^\d+$/.test(c)) { nm = c; break; }
+        }
+        if (/^(BNI DIRECT|TRF TO:.*)$/i.test(nm)) nm = '';
+        if (nm && /^[\d\s]+$/.test(nm)) nm = '';
+      }
+      return { name: (nm || (acct ? 'REK ' + acct : 'PEMINDAHAN')).toUpperCase(), acct: acct };
+    }
+    return { name: clean(t.desc.split('|')[0]).toUpperCase().slice(0, 40), acct: '' };
+  }
+  function holderKey(name) {
+    var w = (name || '').toUpperCase().replace(/[,.()]/g, ' ').split(/\s+/).filter(function (x) { return x && !/^(PT|CV|TBK|UD|PD|KOPERASI|IDR)$/.test(x); });
+    return w.slice(0, 2).join(' ');
+  }
+  function netRule(t, meta) {
+    var d = t.desc.toUpperCase(), hk = holderKey(meta.name);
+    if (/^BY TRX/.test(d)) return 'Biaya transaksi';
+    if (/BIAYA ADM/.test(d)) return 'Biaya admin';
+    if (/JASA GIRO|^BUNGA/.test(d)) return 'Jasa giro/bunga';
+    if (/^PPH\b|PAJAK/.test(d)) return 'Pajak';
+    if (/PEMINDAHAN/.test(d)) {
+      if (t.cpAcct && t.cpAcct === meta.account) return 'Rekening sendiri';
+      if (hk && t.cp.indexOf(hk) === 0) return 'Pindah buku rek. sendiri';
+    }
+    if (/REVERSAL|KOREKSI|PEMBATALAN/.test(d)) return 'Koreksi/reversal';
+    return '';
+  }
+  function negRule(t) {
+    var d = t.desc.toUpperCase();
+    return /TOLAK|RETUR|DENDA|PENALT|PINALTI|TUNGGAKAN|OVERDRAFT|SALDO TIDAK CUKUP|DISHONOU?R/.test(d) ? 'x' : '';
+  }
+  function enrich(res) {
+    res.txns.forEach(function (t) {
+      var c = counterparty(t); t.cp = c.name; t.cpAcct = c.acct;
+      t.netReason = netRule(t, res.meta); t.net = !!t.netReason; t.neg = negRule(t) === 'x';
+    });
+  }
+
+  function validate(res) {
+    var c = { balanceOk: true, badRows: [], periods: [] };
+    res.periods.forEach(function (p) {
+      var bal = p.begin, d = 0, k = 0, n = 0;
+      res.txns.forEach(function (t, i) {
+        if (t.period !== p.idx) return;
+        n++; bal = r2(bal - t.debit + t.credit); d += t.debit; k += t.credit;
+        if (t.balance === null || Math.abs(bal - t.balance) > 0.005 || !t.date || !t.dc) { c.balanceOk = false; c.badRows.push(i); bal = t.balance === null ? bal : t.balance; }
+      });
+      c.periods.push({ idx: p.idx, n: n, debitOk: Math.abs(r2(d) - p.totDebit) < 0.01, creditOk: Math.abs(r2(k) - p.totCredit) < 0.01, debit: r2(d), credit: r2(k) });
+    });
+    c.totalsOk = c.periods.every(function (p) { return p.debitOk && p.creditOk; });
+    return c;
+  }
+
+  function periodLabel(p) { return p.start ? BULAN[p.start.m - 1] + ' ' + p.start.y : 'Periode ' + (p.idx + 1); }
+  function summary(res) {
+    return res.periods.map(function (p) {
+      var s = { label: periodLabel(p), fd: 0, nd: 0, fk: 0, nk: 0, nfd: 0, nnd: 0, nfk: 0, nnk: 0 };
+      res.txns.forEach(function (t) {
+        if (t.period !== p.idx) return;
+        if (t.debit > 0) { s.fd++; s.nd += t.debit; if (t.net) { s.nfd++; s.nnd += t.debit; } }
+        if (t.credit > 0) { s.fk++; s.nk += t.credit; if (t.net) { s.nfk++; s.nnk += t.credit; } }
+      });
+      return s;
+    });
+  }
+
+  /* ---------- Excel ---------- */
+  function buildWorkbook(ExcelJS, res, opts) {
+    opts = opts || {};
+    var wb = new ExcelJS.Workbook();
+    wb.creator = 'Olah Rekening Koran';
+    wb.calcProperties = { fullCalcOnLoad: true };
+    var F = { name: 'Arial', size: 10 }, FB = { name: 'Arial', size: 10, bold: true };
+    var NUM = '#,##0.00', GREY = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFBFBFBF' } };
+    var HEAD = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
+    var XF = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+    var dt = function (d) { return d ? new Date(Date.UTC(d.y, d.m - 1, d.d)) : null; };
+    var M = res.meta;
+    var RT = opts.resultType || 'ALL';
+    var inOri = RT === 'ALL' || RT === 'CONVERT', inSme = RT === 'ALL' || RT === 'SME', inBB = RT === 'ALL' || RT === 'BB', inSrh = RT !== 'CONVERT';
+
+    // File_Info
+    var fi = wb.addWorksheet('File_Info');
+    fi.getColumn(2).width = 28; fi.getColumn(3).width = 60;
+    var c0 = res.checks;
+    [['File Name : ', opts.fileName || ''], ['Bank : ', M.bank], ['No. Rekening : ', M.account], ['Nama Rekening : ', M.name], ['Mata Uang : ', M.currency],
+     ['Periode : ', res.periods.length ? fmtD(res.periods[0].start) + ' s/d ' + fmtD(res.periods[res.periods.length - 1].end) : ''],
+     ['Jumlah Transaksi : ', res.txns.length], ['Cek Saldo Berjalan : ', c0.balanceOk ? 'COCOK' : 'ADA SELISIH (' + c0.badRows.length + ' baris)'],
+     ['Cek Total vs Header PDF : ', c0.totalsOk ? 'COCOK' : 'ADA SELISIH'], ['Dibuat : ', opts.created || '']].forEach(function (r, i) {
+      var row = fi.getRow(i + 2); row.getCell(2).value = r[0]; row.getCell(3).value = r[1]; row.getCell(2).font = FB; row.getCell(3).font = F;
+    });
+
+    // Data_Ori
+    if (inOri) {
+    var ori = wb.addWorksheet('Data_Ori');
+    var oh = ['NO', 'HALAMAN', 'TANGGAL', 'JAM', 'CABANG', 'JURNAL', 'KETERANGAN', 'NOMINAL', 'DB/CR', 'SALDO'];
+    var ow = [6, 9, 12, 9, 28, 10, 70, 18, 7, 18];
+    oh.forEach(function (h, i) { var c = ori.getRow(1).getCell(i + 2); c.value = h; c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = HEAD; ori.getColumn(i + 2).width = ow[i]; });
+    res.txns.forEach(function (t, i) {
+      var row = ori.getRow(i + 2);
+      [t.no, t.page, dt(t.date), t.time, t.branch, t.journal, t.desc, t.debit || t.credit, t.dc, t.balance].forEach(function (v, j) { var c = row.getCell(j + 2); c.value = v; c.font = F; });
+      row.getCell(4).numFmt = 'd-mmm-yy'; row.getCell(9).numFmt = NUM; row.getCell(11).numFmt = NUM;
+    });
+    ori.views = [{ state: 'frozen', ySplit: 1 }];
+    }
+
+    // Data_SME rows: per period a "Saldo Awal" row then its transactions
+    var smeRows = []; // {kind:'open'|'tx', p, t, ti}
+    res.periods.forEach(function (p) {
+      smeRows.push({ kind: 'open', p: p });
+      res.txns.forEach(function (t, ti) { if (t.period === p.idx) smeRows.push({ kind: 'tx', p: p, t: t, ti: ti }); });
+    });
+    var HDR = ['TANGGAL', 'KETERANGAN', 'DEBIT', 'KREDIT', 'SALDO (ORI)', 'SALDO (PERHITUNGAN)', 'CHECK_ACCURACY', 'COUNTERPARTY', 'NETTING_OFF', 'NEGATIVE_INFO', 'NO_REK_LAWAN', 'ALASAN_NETTING'];
+    var W = [14, 60, 18, 18, 18, 20, 16, 40, 13, 15, 18, 24];
+    function headerRow(ws) {
+      HDR.forEach(function (h, i) { var c = ws.getRow(1).getCell(i + 2); c.value = h; c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = HEAD; c.alignment = { vertical: 'middle' }; ws.getColumn(i + 2).width = W[i]; });
+      ws.getColumn(1).width = 4;
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
+    }
+    var rowOfTx = {};
+    smeRows.forEach(function (o, i) { if (o.kind === 'tx') rowOfTx[o.ti] = i + 2; });
+    var sme = inSme ? wb.addWorksheet('Data_SME') : null;
+    if (inSme) headerRow(sme);
+    if (inSme) smeRows.forEach(function (o, i) {
+      var r = i + 2, row = sme.getRow(r);
+      if (o.kind === 'open') {
+        row.getCell(2).value = dt(o.p.start); row.getCell(3).value = 'Saldo Awal'; row.getCell(4).value = 0; row.getCell(5).value = 0;
+        row.getCell(6).value = o.p.begin; row.getCell(7).value = { formula: 'F' + r }; row.getCell(9).value = 'SALDO AWAL';
+        for (var k = 2; k <= 13; k++) row.getCell(k).font = FB;
+      } else {
+        var t = o.t; rowOfTx[o.ti] = r;
+        row.getCell(2).value = dt(t.date); row.getCell(3).value = t.desc; row.getCell(4).value = t.debit; row.getCell(5).value = t.credit;
+        row.getCell(6).value = t.balance; row.getCell(7).value = { formula: 'ROUND(G' + (r - 1) + '-D' + r + '+E' + r + ',2)' };
+        row.getCell(9).value = t.cp; row.getCell(10).value = t.net ? 'x' : null; row.getCell(11).value = t.neg ? 'x' : null;
+        row.getCell(12).value = t.cpAcct || null; row.getCell(13).value = t.netReason || null;
+        for (var k2 = 2; k2 <= 13; k2++) row.getCell(k2).font = F;
+      }
+      row.getCell(8).value = { formula: 'ABS(ROUND(F' + r + '-G' + r + ',2))' };
+      row.getCell(2).numFmt = 'd-mmm-yy'; [4, 5, 6, 7, 8].forEach(function (k) { row.getCell(k).numFmt = NUM; });
+      row.getCell(10).fill = XF; row.getCell(10).alignment = { horizontal: 'center' }; row.getCell(11).alignment = { horizontal: 'center' };
+    });
+    var lastSme = smeRows.length + 1;
+
+    // SRH (daily end balance)
+    var days = [];
+    res.periods.forEach(function (p) {
+      if (!p.start || !p.end) return;
+      var bal = p.begin;
+      var txs = res.txns.filter(function (t) { return t.period === p.idx; });
+      var j = 0;
+      for (var d = Date.UTC(p.start.y, p.start.m - 1, p.start.d); d <= Date.UTC(p.end.y, p.end.m - 1, p.end.d); d += 86400000) {
+        var dd = new Date(d), dk = dd.getUTCFullYear() * 10000 + (dd.getUTCMonth() + 1) * 100 + dd.getUTCDate();
+        while (j < txs.length && txs[j].date && key(txs[j].date) <= dk) { if (txs[j].balance !== null) bal = txs[j].balance; j++; }
+        days.push([dd, bal]);
+      }
+    });
+    var srhLast = days.length + 1;
+    var SR = 'SRH!$C$2:$C$' + srhLast, SD = 'SRH!$B$2:$B$' + srhLast;
+
+    function summaryBlock(ws, n, cps, crit, openF, closeF) {
+      var R = function (c) { return c + '2:' + c + n; };
+      var b = n + 5;
+      var put = function (r, label, f, fmt, hdr) {
+        var a = ws.getRow(r).getCell(2), v = ws.getRow(r).getCell(3);
+        a.value = label; a.font = hdr ? FB : F; if (hdr) a.fill = GREY;
+        if (f !== undefined && f !== null) { v.value = typeof f === 'string' ? { formula: f } : f; v.numFmt = fmt || '#,##0'; v.font = FB; }
+      };
+      put(b, 'Check Accurary', 'COUNTIF(' + R('H') + ',">0.001")', null, true);
+      put(b + 1, 'Negative Info Check', 'COUNTIF(' + R('K') + ',"x")', null, true);
+      put(b + 3, 'Summary', null, null, true);
+      put(b + 4, 'Frekuensi Transaksi Debet', 'COUNTIF(' + R('D') + ',">0")');
+      put(b + 5, 'Amount Transaksi Debet', 'SUMIF(' + R('D') + ',">0")', NUM);
+      put(b + 6, 'Frekuensi Transaksi Kredit', 'COUNTIF(' + R('E') + ',">0")');
+      put(b + 7, 'Amount Transaksi Kredit', 'SUMIF(' + R('E') + ',">0")', NUM);
+      put(b + 9, 'Netting Frekuensi Debet', 'COUNTIFS(' + R('D') + ',">0",' + R('J') + ',"x")');
+      put(b + 10, 'Netting Amount Debet', 'SUMIFS(' + R('D') + ',' + R('D') + ',">0",' + R('J') + ',"x")', NUM);
+      put(b + 11, 'Netting Frekuensi Kredit', 'COUNTIFS(' + R('E') + ',">0",' + R('J') + ',"x")');
+      put(b + 12, 'Netting Amount Kredit', 'SUMIFS(' + R('E') + ',' + R('E') + ',">0",' + R('J') + ',"x")', NUM);
+      put(b + 14, 'After Netting Frekuensi Transaksi Debet', 'C' + (b + 4) + '-C' + (b + 9));
+      put(b + 15, 'After Netting Amount Transaksi Debet', 'C' + (b + 5) + '-C' + (b + 10), NUM);
+      put(b + 16, 'After Netting Frekuensi Transaksi Kredit', 'C' + (b + 6) + '-C' + (b + 11));
+      put(b + 17, 'After Netting Amount Transaksi Kredit', 'C' + (b + 7) + '-C' + (b + 12), NUM);
+      put(b + 19, 'Saldo Awal', openF, NUM);
+      put(b + 20, 'Saldo Akhir', closeF, NUM);
+      if (crit) {
+        put(b + 21, 'Minimum Saldo', 'IFERROR(_xlfn.MINIFS(' + SR + ',' + crit + '),0)', NUM);
+        put(b + 22, 'Maksimum Saldo', 'IFERROR(_xlfn.MAXIFS(' + SR + ',' + crit + '),0)', NUM);
+        put(b + 23, 'Saldo Rata-rata Debet', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',"<0",' + crit + '),0)', NUM);
+        put(b + 24, 'Saldo Rata-rata Kredit', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',">0",' + crit + '),0)', NUM);
+      } else {
+        put(b + 21, 'Minimum Saldo', 'IFERROR(MIN(' + SR + '),0)', NUM);
+        put(b + 22, 'Maksimum Saldo', 'IFERROR(MAX(' + SR + '),0)', NUM);
+        put(b + 23, 'Saldo Rata-rata Debet', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',"<0"),0)', NUM);
+        put(b + 24, 'Saldo Rata-rata Kredit', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',">0"),0)', NUM);
+      }
+      put(b + 25, 'Limit PRK');
+      ws.getRow(b + 25).getCell(3).fill = XF;
+      put(b + 26, 'Utilisasi Kredit', 'IFERROR(C' + (b + 23) + '/C' + (b + 25) + ',0)', '0.0%');
+      put(b + 28, 'Frekuensi Negative Info', 'COUNTIF(' + R('K') + ',"x")');
+      put(b + 29, 'Total Nominal Negative info', 'SUMIFS(' + R('D') + ',' + R('D') + ',">0",' + R('K') + ',"x")+SUMIFS(' + R('E') + ',' + R('E') + ',">0",' + R('K') + ',"x")', NUM);
+      var t0 = b + 31;
+      ['Counter Party', 'Name', 'Total Frekuensi Debet', 'Total Nominal Debet', 'Total Frekuensi Kredit', 'Total Nominal Kredit', 'Netting Debet', 'Netting Kredit'].forEach(function (h, i) {
+        var c = ws.getRow(t0).getCell(i + 2); c.value = h; c.font = FB; c.fill = GREY; c.alignment = { wrapText: true, vertical: 'middle' };
+      });
+      cps.forEach(function (name, i) {
+        var r = t0 + 1 + i, row = ws.getRow(r);
+        row.getCell(2).value = i + 1; row.getCell(3).value = name;
+        row.getCell(4).value = { formula: 'COUNTIFS(' + R('I') + ',C' + r + ',' + R('D') + ',">0")' };
+        row.getCell(5).value = { formula: 'SUMIFS(' + R('D') + ',' + R('I') + ',C' + r + ',' + R('D') + ',">0")' };
+        row.getCell(6).value = { formula: 'COUNTIFS(' + R('I') + ',C' + r + ',' + R('E') + ',">0")' };
+        row.getCell(7).value = { formula: 'SUMIFS(' + R('E') + ',' + R('I') + ',C' + r + ',' + R('E') + ',">0")' };
+        row.getCell(8).value = { formula: 'SUMIFS(' + R('D') + ',' + R('I') + ',C' + r + ',' + R('J') + ',"x")' };
+        row.getCell(9).value = { formula: 'SUMIFS(' + R('E') + ',' + R('I') + ',C' + r + ',' + R('J') + ',"x")' };
+        for (var k = 2; k <= 9; k++) { row.getCell(k).font = F; if (k >= 5 && k !== 6) row.getCell(k).numFmt = NUM; }
+      });
+      return b;
+    }
+    var cpsAll = uniqSorted(res.txns.map(function (t) { return t.cp; }));
+    if (inSme) summaryBlock(sme, lastSme, cpsAll, null, 'F2', 'F' + lastSme);
+
+    // per-month sheets; netting/negative columns follow Data_SME
+    if (inSme) res.periods.forEach(function (p) {
+      var ws = wb.addWorksheet('SME_' + (p.start ? BULAN[p.start.m - 1] + (res.periods.some(function (q) { return q !== p && q.start && q.start.m === p.start.m; }) ? '_' + p.start.y : '') : (p.idx + 1)));
+      headerRow(ws);
+      var r = 2;
+      var open = ws.getRow(r);
+      open.getCell(2).value = dt(p.start); open.getCell(3).value = 'Saldo Awal'; open.getCell(4).value = 0; open.getCell(5).value = 0; open.getCell(6).value = p.begin;
+      open.getCell(7).value = { formula: 'F2' }; open.getCell(8).value = { formula: 'ABS(ROUND(F2-G2,2))' }; open.getCell(9).value = 'SALDO AWAL';
+      for (var k = 2; k <= 13; k++) open.getCell(k).font = FB;
+      open.getCell(2).numFmt = 'd-mmm-yy'; [4, 5, 6, 7, 8].forEach(function (k) { open.getCell(k).numFmt = NUM; });
+      var cps = [];
+      res.txns.forEach(function (t, ti) {
+        if (t.period !== p.idx) return;
+        r++; var row = ws.getRow(r), sr = rowOfTx[ti];
+        row.getCell(2).value = dt(t.date); row.getCell(3).value = t.desc; row.getCell(4).value = t.debit; row.getCell(5).value = t.credit; row.getCell(6).value = t.balance;
+        row.getCell(7).value = { formula: 'ROUND(G' + (r - 1) + '-D' + r + '+E' + r + ',2)' }; row.getCell(8).value = { formula: 'ABS(ROUND(F' + r + '-G' + r + ',2))' };
+        row.getCell(9).value = t.cp;
+        row.getCell(10).value = { formula: 'IF(Data_SME!J' + sr + '="","",Data_SME!J' + sr + ')', result: t.net ? 'x' : '' };
+        row.getCell(11).value = { formula: 'IF(Data_SME!K' + sr + '="","",Data_SME!K' + sr + ')', result: t.neg ? 'x' : '' };
+        row.getCell(12).value = t.cpAcct || null; row.getCell(13).value = t.netReason || null;
+        for (var k3 = 2; k3 <= 13; k3++) row.getCell(k3).font = F;
+        row.getCell(2).numFmt = 'd-mmm-yy'; [4, 5, 6, 7, 8].forEach(function (k) { row.getCell(k).numFmt = NUM; });
+        row.getCell(10).alignment = { horizontal: 'center' }; row.getCell(11).alignment = { horizontal: 'center' };
+        cps.push(t.cp);
+      });
+      var crit = p.start && p.end ? SD + ',">="&DATE(' + p.start.y + ',' + p.start.m + ',' + p.start.d + '),' + SD + ',"<="&DATE(' + p.end.y + ',' + p.end.m + ',' + p.end.d + ')' : null;
+      summaryBlock(ws, r, uniqSorted(cps), crit, 'F2', 'F' + r);
+      ws.getCell('O1').value = 'Kolom NETTING_OFF & NEGATIVE_INFO di sheet ini mengikuti Data_SME. Ubah tanda x di Data_SME.';
+      ws.getCell('O1').font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FF7F7F7F' } };
+    });
+
+    // Data_BB (signed mutation layout)
+    if (inBB) {
+      var bb = wb.addWorksheet('Data_BB');
+      var BH = ['NAMA', 'BANK', 'CURRENCY', 'EXCHANGE', 'NO REKENING', 'DATE', 'COUNTERPARTY', 'BANK CPTY', 'MUTASI', 'SALDO', 'DESC ORI', 'DEBIT / KREDIT', 'MONTH_DATE', 'NETTING TRANS', 'NEGATIVE INFO'];
+      var BW = [34, 11, 10, 10, 14, 12, 38, 12, 18, 18, 60, 9, 11, 9, 9];
+      BH.forEach(function (h, i) { var c = bb.getRow(1).getCell(i + 2); c.value = h; c.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = HEAD; bb.getColumn(i + 2).width = BW[i]; });
+      bb.getColumn(1).width = 4; bb.views = [{ state: 'frozen', ySplit: 1 }];
+      var bankName = 'Bank ' + (M.bank || '');
+      smeRows.forEach(function (o, i) {
+        var r = i + 2, row = bb.getRow(r);
+        var base = [M.name, bankName, M.currency, null, M.account];
+        base.forEach(function (v, j) { row.getCell(j + 2).value = v; });
+        if (o.kind === 'open') {
+          row.getCell(7).value = dt(o.p.start); row.getCell(8).value = 'saldo awal'; row.getCell(10).value = 0; row.getCell(11).value = o.p.begin; row.getCell(12).value = 'Saldo Awal';
+        } else {
+          var t = o.t, nx = smeRows[i + 1];
+          row.getCell(7).value = dt(t.date); row.getCell(8).value = t.cp; row.getCell(9).value = null;
+          row.getCell(10).value = r2(t.credit - t.debit);
+          var eod = !nx || nx.kind !== 'tx' || !nx.t.date || !t.date || key(nx.t.date) !== key(t.date);
+          row.getCell(11).value = eod ? t.balance : null;
+          row.getCell(12).value = t.desc;
+          if (inSme) {
+            row.getCell(15).value = { formula: 'IF(Data_SME!J' + r + '="","",Data_SME!J' + r + ')', result: t.net ? 'x' : '' };
+            row.getCell(16).value = { formula: 'IF(Data_SME!K' + r + '="","",Data_SME!K' + r + ')', result: t.neg ? 'x' : '' };
+          } else { row.getCell(15).value = t.net ? 'x' : null; row.getCell(16).value = t.neg ? 'x' : null; }
+        }
+        row.getCell(13).value = { formula: 'IF(J' + r + '<0,"D",IF(J' + r + '>0,"K",""))' };
+        row.getCell(14).value = { formula: 'TEXT(G' + r + ',"YYYYMM")' };
+        for (var k = 2; k <= 16; k++) row.getCell(k).font = o.kind === 'open' ? FB : F;
+        row.getCell(7).numFmt = 'd-mmm-yy'; row.getCell(10).numFmt = NUM; row.getCell(11).numFmt = NUM;
+        [13, 14, 15, 16].forEach(function (k) { row.getCell(k).alignment = { horizontal: 'center' }; });
+        if (!inSme) row.getCell(15).fill = XF;
+      });
+      var n = smeRows.length + 1, Rb = function (c) { return c + '2:' + c + n; }, b = n + 5;
+      var putb = function (r, label, f, fmt, hdr) {
+        var a = bb.getRow(r).getCell(2), v = bb.getRow(r).getCell(3);
+        a.value = label; a.font = hdr ? FB : F; if (hdr) a.fill = GREY;
+        if (f !== undefined && f !== null) { v.value = typeof f === 'string' ? { formula: f } : f; v.numFmt = fmt || '#,##0'; v.font = FB; }
+      };
+      putb(b, 'Negative Info Check', 'COUNTIF(' + Rb('P') + ',"x")', null, true);
+      putb(b + 2, 'Summary', null, null, true);
+      putb(b + 3, 'Frekuensi Transaksi Debet', 'COUNTIF(' + Rb('M') + ',"D")');
+      putb(b + 4, 'Amount Transaksi Debet', '-1*SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"D")', NUM);
+      putb(b + 5, 'Frekuensi Transaksi Kredit', 'COUNTIF(' + Rb('M') + ',"K")');
+      putb(b + 6, 'Amount Transaksi Kredit', 'SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"K")', NUM);
+      putb(b + 8, 'Netting Frekuensi Debet', 'COUNTIFS(' + Rb('M') + ',"D",' + Rb('O') + ',"x")');
+      putb(b + 9, 'Netting Amount Debet', '-1*SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"D",' + Rb('O') + ',"x")', NUM);
+      putb(b + 10, 'Netting Frekuensi Kredit', 'COUNTIFS(' + Rb('M') + ',"K",' + Rb('O') + ',"x")');
+      putb(b + 11, 'Netting Amount Kredit', 'SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"K",' + Rb('O') + ',"x")', NUM);
+      putb(b + 13, 'After Netting Frekuensi Transaksi Debet', 'C' + (b + 3) + '-C' + (b + 8));
+      putb(b + 14, 'After Netting Amount Transaksi Debet', 'C' + (b + 4) + '-C' + (b + 9), NUM);
+      putb(b + 15, 'After Netting Frekuensi Transaksi Kredit', 'C' + (b + 5) + '-C' + (b + 10));
+      putb(b + 16, 'After Netting Amount Transaksi Kredit', 'C' + (b + 6) + '-C' + (b + 11), NUM);
+      var lastTx = res.txns.length ? res.txns[res.txns.length - 1].balance : null;
+      putb(b + 18, 'Saldo Awal', 'K2', NUM);
+      putb(b + 19, 'Saldo Akhir', lastTx, NUM);
+      putb(b + 20, 'Saldo Rata-rata Debet', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',"<0"),0)', NUM);
+      putb(b + 21, 'Saldo Rata-rata Kredit', 'IFERROR(AVERAGEIFS(' + SR + ',' + SR + ',">0"),0)', NUM);
+      putb(b + 22, 'Limit PRK'); bb.getRow(b + 22).getCell(3).fill = XF;
+      putb(b + 23, 'Utilisasi Kredit', 'IFERROR(C' + (b + 20) + '/C' + (b + 22) + ',0)', '0.0%');
+      putb(b + 25, 'Frekuensi Negative Info', 'COUNTIF(' + Rb('P') + ',"x")');
+      putb(b + 26, 'Total Nominal Negative info', '-1*SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"D",' + Rb('P') + ',"x")+SUMIFS(' + Rb('J') + ',' + Rb('M') + ',"K",' + Rb('P') + ',"x")', NUM);
+      var t0 = b + 28;
+      ['Counter Party', 'Name', 'Total Frekuensi Debet', 'Total Nominal Debet', 'Total Frekuensi Kredit', 'Total Nominal Kredit'].forEach(function (h, i) { var c = bb.getRow(t0).getCell(i + 2); c.value = h; c.font = FB; c.fill = GREY; c.alignment = { wrapText: true }; });
+      cpsAll.forEach(function (name, i) {
+        var r = t0 + 1 + i, row = bb.getRow(r);
+        row.getCell(2).value = i + 1; row.getCell(3).value = name;
+        row.getCell(4).value = { formula: 'COUNTIFS(' + Rb('H') + ',C' + r + ',' + Rb('M') + ',"D")' };
+        row.getCell(5).value = { formula: '-1*SUMIFS(' + Rb('J') + ',' + Rb('H') + ',C' + r + ',' + Rb('M') + ',"D")' };
+        row.getCell(6).value = { formula: 'COUNTIFS(' + Rb('H') + ',C' + r + ',' + Rb('M') + ',"K")' };
+        row.getCell(7).value = { formula: 'SUMIFS(' + Rb('J') + ',' + Rb('H') + ',C' + r + ',' + Rb('M') + ',"K")' };
+        for (var k = 2; k <= 7; k++) { row.getCell(k).font = F; if (k === 5 || k === 7) row.getCell(k).numFmt = NUM; }
+      });
+    }
+
+    if (inSrh) {
+    var srh = wb.addWorksheet('SRH');
+    srh.getColumn(2).width = 14; srh.getColumn(3).width = 20;
+    ['TANGGAL', 'SALDO (SRH)'].forEach(function (h, i) { var c = srh.getRow(1).getCell(i + 2); c.value = h; c.font = FB; c.fill = GREY; });
+    days.forEach(function (x, i) { var row = srh.getRow(i + 2); row.getCell(2).value = x[0]; row.getCell(2).numFmt = 'd-mmm-yy'; row.getCell(3).value = x[1]; row.getCell(3).numFmt = NUM; row.getCell(2).font = F; row.getCell(3).font = F; });
+    var ar = srh.getRow(srhLast + 1); ar.getCell(2).value = 'Average SRH'; ar.getCell(2).font = FB; ar.getCell(3).value = { formula: 'AVERAGE(C2:C' + srhLast + ')' }; ar.getCell(3).numFmt = NUM; ar.getCell(3).font = FB;
+    }
+    return wb;
+  }
+  function uniqSorted(a) { var s = {}; a.forEach(function (x) { if (x) s[x] = 1; }); return Object.keys(s).sort(function (x, y) { return x.localeCompare(y); }); }
+  function fmtD(d) { return d ? ('0' + d.d).slice(-2) + '/' + ('0' + d.m).slice(-2) + '/' + d.y : ''; }
+
+  return { extractPages: extractPages, parseBNI: parseBNI, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
+})();
+if (typeof module !== 'undefined') module.exports = RK;
