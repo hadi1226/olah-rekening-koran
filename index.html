@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olah Rekening Koran</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#8b0000">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
 /* VOICE: a plain Windows desktop utility for bank analysts: dense, exact, nothing decorative
    IDEA: an office form window — title bar, tabs, grey group box, white log pane, status bar
@@ -824,6 +828,11 @@ $('resave').addEventListener('click', async () => {
   finally { b.disabled = false; }
 });
 log('Siap. Pilih PDF dengan tombol ::: lalu klik Process.', 'm');
+}
+</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker gagal didaftarkan:', e)));
 }
 </script>
 </body>
