@@ -8,6 +8,10 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="${OPENCLAW_SKILLS_DIR:-$HOME/.openclaw/workspace-rk/skills}/rekening-koran"
 export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"
 
+# scripts/ dan lib/ diganti utuh dari repo, supaya file lain yang tidak berasal dari repo ikut hilang.
+# (Dibuat hanya-baca di akhir; buka dulu supaya bisa diganti.)
+[ -d "$DEST" ] && chmod -R u+w "$DEST/scripts" "$DEST/lib" "$DEST/SKILL.md" "$DEST/package.json" 2>/dev/null || true
+rm -rf "$DEST/scripts" "$DEST/lib"
 mkdir -p "$DEST/scripts" "$DEST/lib"
 cp "$REPO/openclaw-skill/rekening-koran/SKILL.md" "$DEST/SKILL.md"
 cp "$REPO/openclaw-skill/rekening-koran/package.json" "$DEST/package.json"
@@ -24,4 +28,6 @@ mkdir -p "$DATA"
 [ -f "$DATA/.gitignore" ] || printf '# Data rekening nasabah: jangan di-commit\n*\n' > "$DATA/.gitignore"
 
 (cd "$DEST" && npm install --omit=dev --no-audit --no-fund --loglevel=error)
+# Kode skill hanya diubah lewat repo + install.sh, bukan oleh agen: jadikan hanya-baca.
+chmod -R a-w "$DEST/scripts" "$DEST/lib" "$DEST/SKILL.md" "$DEST/package.json"
 echo "Skill terpasang di $DEST"

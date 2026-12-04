@@ -26,13 +26,13 @@ function resultTypeFrom(text) {
 }
 
 /**
- * @returns {Promise<{xlsx: Buffer, fileName: string, summary: string, ok: boolean, res: object}>} res = hasil parseBNI
- * Melempar Error('FORMAT') kalau PDF bukan BNI Transaction Inquiry atau hasil scan.
+ * @returns {Promise<{xlsx: Buffer, fileName: string, summary: string, ok: boolean, res: object}>} res = hasil RK.parse
+ * Melempar Error('FORMAT') kalau PDF bukan format yang didukung (BNI Transaction Inquiry, CIMB Niaga Account Statement) atau hasil scan.
  */
 async function processPdf(buffer, pdfName, resultType = 'ALL') {
   const rt = RESULT_TYPES.includes(resultType) ? resultType : 'ALL';
   const pages = await RK.extractPages(pdfjsLib, new Uint8Array(buffer));
-  const res = RK.parseBNI(pages);
+  const res = RK.parse(pages);
   res.txns.forEach(t => { t.auto = t.net; t.autoReason = t.netReason; });
   const wb = RK.buildWorkbook(ExcelJS, res, { fileName: pdfName, created: stamp(), resultType: rt });
   const xlsx = Buffer.from(await wb.xlsx.writeBuffer());

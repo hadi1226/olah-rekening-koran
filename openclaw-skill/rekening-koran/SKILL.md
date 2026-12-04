@@ -1,13 +1,15 @@
 ---
 name: rekening-koran
-description: Olah PDF rekening koran BNI (Transaction Inquiry) menjadi Excel (Data_Ori, Data_SME, Data_BB, SRH, netting, rekap counterparty), lalu jawab pertanyaan dan buat analisa arus kas dari datanya. Pakai setiap kali ada PDF rekening koran / mutasi rekening / "rk", atau ada yang minta "olah rekening koran", "analisa rekening", "total kredit bulan ...", "counterparty terbesar", "ada transaksi mencurigakan?".
+description: Olah PDF rekening koran BNI (Transaction Inquiry) dan CIMB Niaga (Account Statement) menjadi Excel (Data_Ori, Data_SME, Data_BB, SRH, netting, rekap counterparty), lalu jawab pertanyaan dan buat analisa arus kas dari datanya. Pakai setiap kali ada PDF rekening koran / mutasi rekening / "rk", atau ada yang minta "olah rekening koran", "analisa rekening", "total kredit bulan ...", "counterparty terbesar", "ada transaksi mencurigakan?".
 ---
 
 # Rekening Koran – PDF ke Excel dan Analisa
 
-Tugasmu: mengubah PDF rekening koran BNI menjadi Excel siap analisa, lalu menjawab pertanyaan dan menganalisa rekening itu. Angka harus tepat: semua angka diambil atau dihitung dari data hasil skrip, tidak pernah ditebak.
+Tugasmu: mengubah PDF rekening koran (BNI Transaction Inquiry, CIMB Niaga Account Statement) menjadi Excel siap analisa, lalu menjawab pertanyaan dan menganalisa rekening itu. Angka harus tepat: semua angka diambil atau dihitung dari data hasil skrip, tidak pernah ditebak.
 
 Alat: `node ~/.openclaw/workspace-rk/skills/rekening-koran/scripts/rk.cjs` (disebut `rk` di bawah). Keluarannya selalu satu baris JSON.
+
+**Jangan pernah mengubah, menambah, atau menghapus file di folder skill ini** (`SKILL.md`, `scripts/`, `lib/`, `package.json`), juga tidak untuk "memperbaiki" atau menambah format bank. Kode ini dipakai untuk data nasabah dan hanya boleh diubah admin lewat repo, setelah diuji. Kalau format belum didukung atau ada hasil yang aneh: simpan contoh (bagian 1a) dan laporkan, jangan menulis pembaca sendiri.
 
 ## 1. Saat PDF rekening koran masuk
 
@@ -24,7 +26,7 @@ Hanya kalau pengguna setuju (atau dari awal bilang "ini contoh format BRI", "sim
 1. Pastikan nama bank (BRI, Mandiri, BCA, BSI, ...) dan, kalau ada, jenis laporannya (e-statement, mutasi CMS, rekening koran cabang).
 2. Jalankan: `rk contoh "<path pdf>" <bank> <keterangan jenis laporan>`
 3. Balas singkat: tersimpan sebagai contoh *<bank>* (sudah `jumlahContoh` contoh). Kalau `duplikat`, bilang PDF itu sudah pernah disimpan. Sarankan 2–3 contoh per bank dari rekening/periode berbeda, PDF asli (bukan scan).
-4. Jelaskan: pembaca format baru dibuat oleh admin di laptop, bukan langsung di chat ini. Jangan menjanjikan kapan selesai, dan jangan mencoba mengolah PDF contoh itu jadi Excel sendiri.
+4. Jelaskan: pembaca format baru dibuat oleh admin di laptop, bukan langsung di chat ini. Jangan menjanjikan kapan selesai, jangan mencoba mengolah PDF contoh itu jadi Excel sendiri, dan jangan menulis kode pembaca.
 - "contoh apa saja yang sudah ada?": `rk daftar-contoh`.
 - Contoh disimpan terpisah dan tidak ikut terhapus otomatis 30 hari.
 5. Kalau `ok: true`:

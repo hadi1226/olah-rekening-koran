@@ -2,7 +2,7 @@
   "name": "openclaw-skill-rekening-koran",
   "version": "1.0.0",
   "private": true,
-  "description": "Alat skill OpenClaw: PDF rekening koran BNI -> Excel + data untuk dianalisa agen.",
+  "description": "Alat skill OpenClaw: PDF rekening koran BNI/CIMB Niaga -> Excel + data untuk dianalisa agen.",
   "dependencies": {
     "exceljs": "4.4.0",
     "pdfjs-dist": "3.11.174"

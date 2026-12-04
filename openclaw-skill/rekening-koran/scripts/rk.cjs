@@ -87,7 +87,7 @@ async function proses(pdfPath, typeArg) {
     if (kind === 'FORMAT') {
       try { if (!(await pdfInfo(fs.readFileSync(pdfPath))).adaTeks) kind = 'SCAN'; } catch { /* tetap FORMAT */ }
     }
-    const pesan = kind === 'FORMAT' ? 'Format belum didukung: bukan rekening koran BNI Transaction Inquiry. Bisa disimpan sebagai contoh format bank baru.'
+    const pesan = kind === 'FORMAT' ? 'Format belum didukung: bukan rekening koran BNI Transaction Inquiry atau CIMB Niaga Account Statement. Bisa disimpan sebagai contoh format bank baru.'
       : kind === 'SCAN' ? 'PDF ini hasil scan/foto (tidak ada teks), jadi tidak bisa dibaca. Unduh ulang PDF asli dari internet banking.'
       : kind === 'PasswordException' ? 'PDF dikunci kata sandi. Minta pengirim membuka kuncinya dulu.'
       : kind === 'InvalidPDFException' ? 'File PDF rusak atau tidak lengkap.'

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- CSP: halaman hanya boleh memuat dan menghubungi alamatnya sendiri, jadi PDF nasabah tidak bisa terkirim ke luar.
      Hash skrip inline (CSP_SCRIPT_HASHES) diisi otomatis oleh build.py. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rktO+8q4Mpwqq1YUvMiTlX1tcW9rhz8U4OVBlZPVHBw=' 'sha256-oyyecrBl7IV75jYeRiB2TC01b/DsvFCc2bx04jJQAsU=' 'sha256-ivHEvEfD6ub2iM0K1cv3DCxiBIwGHy3GcKbmOsrGTvc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-11lrRFLxcdckuLBCyXeIGRRHpoUakgD2VSQXsT16DwM=' 'sha256-kHvDxuFvRwktNzaoQDWFyiU6GlD+rDLVK7/NZvA4IBM=' 'sha256-ivHEvEfD6ub2iM0K1cv3DCxiBIwGHy3GcKbmOsrGTvc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olah Rekening Koran</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -167,6 +167,7 @@ tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
     <thead><tr><th>Bank</th><th>Template PDF</th><th>Status</th><th>Catatan</th></tr></thead>
     <tbody>
       <tr><td>BNI</td><td>Transaction Inquiry (Account Information)</td><td class="ok">Aktif</td><td>PDF digital. Mutasi beberapa bulan dalam satu PDF didukung.</td></tr>
+      <tr><td>CIMB Niaga</td><td>Laporan Transaksi / Account Statement</td><td class="ok">Aktif</td><td>PDF digital. Beberapa bulan dalam satu PDF didukung; saldo akhir tiap bulan ikut dicek.</td></tr>
       <tr><td>BRI</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF untuk dibuatkan pembacanya.</td></tr>
       <tr><td>Mandiri</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
       <tr><td>BCA</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
@@ -197,7 +198,7 @@ tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
 <script src="vendor/exceljs.min.js"></script>
 <script src="vendor/jszip.min.js"></script>
 <script>
-/* RK core: parse BNI "Transaction Inquiry" PDF -> transactions -> Excel. Shared by browser and Node tests. */
+/* RK core: parse BNI "Transaction Inquiry" / CIMB Niaga "Account Statement" PDF -> transactions -> Excel. Shared by browser and Node tests. */
 var RK = (function () {
   'use strict';
   var MON = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
@@ -305,6 +306,132 @@ var RK = (function () {
     return res;
   }
 
+  /* ---------- CIMB Niaga "Laporan Transaksi / Account Statement" ---------- */
+  // Kertas Letter 612pt. Kolom (pt): tgl txn x<40, uraian 140-295, no. cek 295-360,
+  // debet tengah<440, kredit tengah<515, saldo sesudahnya. Satu transaksi = blok baris uraian
+  // (tanggal di tengah blok); antar blok berjarak >10.5pt, antar baris dalam blok ±8.4pt.
+  var MON_EN = { JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, MEI: 5, JUN: 6, JUL: 7, AUG: 8, AGU: 8, SEP: 9, OCT: 10, OKT: 10, NOV: 11, DEC: 12, DES: 12 };
+  var SWIFT = { BRINIDJA: 'BRI', BMRIIDJA: 'MANDIRI', CENAIDJA: 'BCA', BNINIDJA: 'BNI', BNIAIDJA: 'CIMB NIAGA', DANAIDJ1: 'DANA', BIDXIDJA: 'BANK INDEX', BDINIDJA: 'DANAMON', BBBAIDJA: 'PERMATA', BTANIDJA: 'BTN', BRISIDJA: 'BSI', SYNIIDJ1: 'BSI', BSMDIDJA: 'BSI' };
+  function isCIMB(pages) {
+    var t = pages.slice(0, 2).map(function (p) { return p.items.map(function (i) { return i.s; }).join(' '); }).join(' ');
+    return /CIMB Niaga/i.test(t) && /Account Statement/i.test(t);
+  }
+  function parseCIMB(pages) {
+    var meta = null, periods = [], txns = [], cur = null, issues = [];
+    pages.forEach(function (pg, pi) {
+      var sx = pg.width / 612, it = pg.items;
+      // Judul kolom dua baris ("Saldo" lalu "Balance"): transaksi mulai di bawah baris "Balance".
+      var hdr = it.find(function (i) { return i.s === 'Balance' && i.x > 500 * sx; }) || it.find(function (i) { return i.s === 'Saldo' && i.x > 500 * sx; });
+      if (!hdr) return;
+      var right = function (lab) { // nilai di kanan label "No. Rekening /", "Mata Uang /", dst.
+        var l = it.find(function (i) { return lab.test(i.s) && i.x < 60 * sx; });
+        var v = l && it.find(function (i) { return Math.abs(i.y - l.y) < 2.5 * sx && i.x > 180 * sx && i.x < 330 * sx; });
+        return v ? v.s : '';
+      };
+      if (!meta) {
+        var kepada = it.find(function (i) { return i.s === 'Kepada'; });
+        var nm = kepada && it.filter(function (i) { return i.y > kepada.y + 5 * sx && i.x < 60 * sx; }).sort(function (a, b) { return a.y - b.y; })[0];
+        meta = { account: right(/^No\. Rekening/), name: nm ? nm.s : '', currency: right(/^Mata Uang/) || 'IDR', bank: 'CIMB Niaga', product: right(/^Nama Produk/) };
+      }
+      var start = null, end = null;
+      it.forEach(function (i) {
+        var m = /^(\d{2}) ([A-Z]{3}) (\d{4}) - (\d{2}) ([A-Z]{3}) (\d{4})$/.exec(i.s);
+        if (m && !start) { start = { d: +m[1], m: MON_EN[m[2]], y: +m[3] }; end = { d: +m[4], m: MON_EN[m[5]], y: +m[6] }; }
+      });
+      var body = it.filter(function (i) { return i.y > hdr.y + 4 * sx && i.y < 755 * sx; }).sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+      var lines = [];
+      body.forEach(function (i) { var L = lines[lines.length - 1]; if (L && Math.abs(L.y - i.y) <= 1.2 * sx) L.items.push(i); else lines.push({ y: i.y, items: [i] }); });
+      var blocks = [];
+      lines.forEach(function (L) { var B = blocks[blocks.length - 1]; if (B && L.y - B.lastY <= 10.5 * sx) { B.lines.push(L); B.lastY = L.y; } else blocks.push({ lines: [L], lastY: L.y }); });
+      blocks.forEach(function (B) {
+        var items = [].concat.apply([], B.lines.map(function (L) { return L.items; }));
+        var txt = B.lines.map(function (L) { return L.items.map(function (i) { return i.s; }).join(' '); }).join(' / ');
+        var mid = function (i) { return (i.x + i.w / 2) / sx; };
+        if (/^SALDO AWAL\b/.test(txt)) {
+          var b0 = items.find(function (i) { return AMT.test(i.s) && i.x > 515 * sx; });
+          cur = { start: start, end: end, begin: b0 ? num(b0.s) : 0, totDebit: 0, totCredit: 0, endBal: null, idx: periods.length, closed: false };
+          periods.push(cur); return;
+        }
+        if (/^SALDO AKHIR\b/.test(txt) && cur) { // biasanya blok sendiri tepat di bawah baris Total
+          var b1 = items.find(function (i) { return AMT.test(i.s) && mid(i) >= 515; });
+          if (b1) cur.endBal = num(b1.s);
+          return;
+        }
+        if (!cur || cur.closed) return;
+        if (/^Total\b/.test(txt)) {
+          var sa = items.find(function (i) { return i.s === 'SALDO AKHIR'; });
+          items.forEach(function (i) {
+            if (!AMT.test(i.s)) return;
+            var c = mid(i);
+            if (sa && Math.abs(i.y - sa.y) < 2 * sx && c >= 515) cur.endBal = num(i.s);
+            else if (c < 440) cur.totDebit = num(i.s); else if (c < 515) cur.totCredit = num(i.s);
+          });
+          cur.closed = true; return;
+        }
+        var dates = items.filter(function (i) { return i.x < 40 * sx && /^\d{2}\/\d{2}$/.test(i.s); });
+        if (dates.length !== 1) { issues.push({ page: pi + 1, txt: txt }); return; }
+        var dm = dates[0].s.split('/'), dd = +dm[0], mm = +dm[1];
+        var y = cur.start ? (mm < cur.start.m ? cur.end.y : cur.start.y) : 0;
+        var debit = 0, credit = 0, balance = null, cheque = '';
+        items.forEach(function (i) {
+          var c = mid(i);
+          if (AMT.test(i.s) && i.x > 360 * sx) { if (c < 440) debit = num(i.s); else if (c < 515) credit = num(i.s); else balance = num(i.s); }
+          else if (i.x > 295 * sx && i.x < 360 * sx && /^\d+$/.test(i.s)) cheque = i.s;
+        });
+        var descLines = B.lines.map(function (L) { return L.items.filter(function (i) { return i.x >= 140 * sx && i.x < 295 * sx; }).map(function (i) { return i.s; }).join(' '); }).filter(Boolean);
+        txns.push({ page: pi + 1, period: cur.idx, date: { y: y, m: mm, d: dd }, time: '', branch: '', journal: cheque,
+          desc: descLines.join(' | '), descLines: descLines, debit: debit, credit: credit, dc: debit ? 'D' : credit ? 'C' : '', balance: balance });
+      });
+    });
+    if (!periods.length || !txns.length) throw new Error('FORMAT');
+    var cnt = {}; txns.forEach(function (t) { cnt[t.period] = (cnt[t.period] || 0) + 1; t.no = cnt[t.period]; });
+    var res = { meta: meta, periods: periods, txns: txns, issues: issues };
+    res.txns.forEach(function (t) { enrichCIMB(t, res.meta); });
+    res.checks = validate(res);
+    return res;
+  }
+  function swift(code) { return SWIFT[code] || code; }
+  function cpCIMB(t) {
+    var L = t.descLines, type = (L[0] || '').toUpperCase(), d = t.desc.toUpperCase(), m;
+    var after = function (re) { for (var k = 0; k < L.length; k++) { var x = re.exec(L[k]); if (x) return x[1].trim(); } return ''; };
+    if (/REMITTANCE COMMISSION|ATM BERSAMA CHARGES|CLEARING CHARGE/.test(type)) return 'BIAYA TRANSFER/KLIRING';
+    if (/MONTHLY ADMIN FEE|MISCELLANEOUS CHARGES|STATEMENT/.test(type)) return 'BIAYA ADMIN REKENING';
+    if (/INTEREST|BUNGA|JASA GIRO/.test(type)) return 'JASA GIRO/BUNGA';
+    if (/TAX|PAJAK|PPH/.test(type)) return 'PAJAK (PPH)';
+    if (/^BILL PAYMENT/.test(type)) { m = /(PLN|TELKOM|BPJS|PDAM|INDIHOME)/.exec(d); return 'TAGIHAN ' + (m ? m[1] : 'LAINNYA'); }
+    if (/^CASH DEPOSIT/.test(type)) return 'SETOR TUNAI';
+    if (/CASH WITHDRAWAL/.test(type)) return 'TARIK TUNAI (CEK)';
+    if (/CLRG CHQ DR/.test(type)) { m = /CLEARING ([A-Z0-9]{8})/.exec(d); return 'CEK/BG KELUAR (KLIRING) - ' + (m ? swift(m[1]) : '?'); }
+    if (/LOCAL CHQ|CLEARING/.test(type)) { m = /CLEARING ([A-Z0-9]{8})/.exec(d); return 'KLIRING CEK/BG - ' + (m ? swift(m[1]) : '?'); }
+    var n = after(/^[A-Z]{2,6} \((?:.{14})\s*(.+)$/) || after(/TRF (?:FR|TO)\s+-?\s*(.+)$/i) || after(/OCTO Biz TO\s+(.+)$/i) || after(/\bUN\s+(.+)$/i) || after(/^[A-Z0-9]{8}\/AP\.\s*(.+)$/i);
+    if (!n && /SKN|RTGS/.test(type)) n = (L[2] || '').replace(/^[A-Z0-9]{8}\//, '').replace(/^AP\.\s*/, '');
+    n = (n || L[1] || type).replace(/^(PT\.?|CV\.?)\s+/i, function (x) { return x.toUpperCase().replace('.', ''); }).replace(/\s+/g, ' ').trim().toUpperCase();
+    var dup = /^(.+?)-\1$/.exec(n); if (dup) n = dup[1];
+    return n.slice(0, 45);
+  }
+  function enrichCIMB(t, meta) {
+    var hk = holderKey(meta.name), D = t.desc.toUpperCase(), r = '';
+    t.cp = cpCIMB(t); t.cpAcct = '';
+    if (/^KLIRING/.test(t.cp) && t.journal) t.cpAcct = 'CEK ' + t.journal;
+    if (t.cp === 'BIAYA TRANSFER/KLIRING') r = 'Biaya transaksi';
+    else if (t.cp === 'BIAYA ADMIN REKENING') r = 'Biaya admin';
+    else if (t.cp === 'JASA GIRO/BUNGA') r = 'Jasa giro/bunga';
+    else if (t.cp === 'PAJAK (PPH)') r = 'Pajak';
+    else if (hk && t.cp.replace(/^PT\s+/, '').indexOf(hk) === 0) {
+      // Pindah buku ke/dari rekening sendiri di bank lain: catat banknya di kolom rekening lawan.
+      r = 'Pindah buku rek. sendiri';
+      var bm = /\b(BANK [A-Z]+|B INDEX|BCA|BRI|BNI)\s*\|/.exec(D) || /IBI\d+ ([A-Z0-9]{8})/.exec(D) || /BFS FR ([A-Z0-9]{8})/.exec(D) || /(?:FR|BIFAST \| \d{8})\s*([A-Z0-9]{8})/.exec(D) || /\| ([A-Z0-9]{8})\/AP\./.exec(D);
+      t.cpAcct = bm ? swift(bm[1]).replace(/^B INDEX$/, 'BANK INDEX') : '';
+      t.cp = meta.name.replace(/^PT\.?\s*/i, '').toUpperCase() + ' (REK SENDIRI)';
+    }
+    else if (/REVERSAL|KOREKSI|PEMBATALAN/.test(D)) r = 'Koreksi/reversal';
+    t.netReason = r; t.net = !!r;
+    t.neg = /TOLAK|RETUR|DENDA|PENALT|TUNGGAKAN|OVERDRAFT|INSUFFICIENT|DISHONOU?R|RETURN/.test(D);
+  }
+
+  /** Pilih parser sesuai bank. Melempar Error('FORMAT') kalau tidak ada yang cocok. */
+  function parse(pages) { return isCIMB(pages) ? parseCIMB(pages) : parseBNI(pages); }
+
   /* ---------- counterparty, netting, negative info ---------- */
   var TITLES = /^(?:Sdri|Sdr|Sdra|Ibu|Bpk|Bapak|Saudara|Saudari|Tn|Ny|Nn|Mr|Mrs|Ms)\.?\s+/i;
   function clean(n) {
@@ -379,9 +506,11 @@ var RK = (function () {
         n++; bal = r2(bal - t.debit + t.credit); d += t.debit; k += t.credit;
         if (t.balance === null || Math.abs(bal - t.balance) > 0.005 || !t.date || !t.dc) { c.balanceOk = false; c.badRows.push(i); bal = t.balance === null ? bal : t.balance; }
       });
-      c.periods.push({ idx: p.idx, n: n, debitOk: Math.abs(r2(d) - p.totDebit) < 0.01, creditOk: Math.abs(r2(k) - p.totCredit) < 0.01, debit: r2(d), credit: r2(k) });
+      // Saldo akhir hanya dicek kalau PDF mencantumkannya (CIMB); BNI tidak punya baris saldo akhir.
+      var endOk = p.endBal == null || Math.abs(r2(p.begin - d + k) - p.endBal) < 0.01;
+      c.periods.push({ idx: p.idx, n: n, debitOk: Math.abs(r2(d) - p.totDebit) < 0.01, creditOk: Math.abs(r2(k) - p.totCredit) < 0.01, endOk: endOk, debit: r2(d), credit: r2(k) });
     });
-    c.totalsOk = c.periods.every(function (p) { return p.debitOk && p.creditOk; });
+    c.totalsOk = c.periods.every(function (p) { return p.debitOk && p.creditOk && p.endOk; });
     return c;
   }
 
@@ -670,7 +799,7 @@ var RK = (function () {
   function uniqSorted(a) { var s = {}; a.forEach(function (x) { if (x) s[x] = 1; }); return Object.keys(s).sort(function (x, y) { return x.localeCompare(y); }); }
   function fmtD(d) { return d ? ('0' + d.d).slice(-2) + '/' + ('0' + d.m).slice(-2) + '/' + d.y : ''; }
 
-  return { extractPages: extractPages, parseBNI: parseBNI, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
+  return { extractPages: extractPages, parse: parse, parseBNI: parseBNI, parseCIMB: parseCIMB, isCIMB: isCIMB, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
 })();
 if (typeof module !== 'undefined') module.exports = RK;
 
@@ -736,7 +865,7 @@ $('proc').addEventListener('click', async () => {
     try {
       const buf = new Uint8Array(await f.arrayBuffer());
       const pages = await RK.extractPages(window.pdfjsLib, buf, (i, n) => { $('pb').style.width = ((k + i / n) / files.length * 100) + '%'; });
-      const res = RK.parseBNI(pages);
+      const res = RK.parse(pages);
       res.txns.forEach(t => { t.auto = t.net; t.autoReason = t.netReason; });
       const c = res.checks, P = res.periods;
       log('    Rekening ' + res.meta.account + ' / ' + res.meta.name);
@@ -746,7 +875,7 @@ $('proc').addEventListener('click', async () => {
       log('    Netting otomatis: ' + res.txns.filter(t => t.net).length + ' transaksi');
       results.push({fileName: f.name, res});
     } catch (e) {
-      log('    GAGAL: ' + (String(e && e.message) === 'FORMAT' ? 'format belum didukung (tabel BNI Transaction Inquiry tidak ditemukan, atau PDF hasil scan)' : (e && e.message || e)), 'e');
+      log('    GAGAL: ' + (String(e && e.message) === 'FORMAT' ? 'format belum didukung (bukan BNI Transaction Inquiry / CIMB Niaga Account Statement, atau PDF hasil scan)' : (e && e.message || e)), 'e');
     }
   }
   $('pb').style.width = '100%';

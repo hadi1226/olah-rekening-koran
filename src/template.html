@@ -167,6 +167,7 @@ tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
     <thead><tr><th>Bank</th><th>Template PDF</th><th>Status</th><th>Catatan</th></tr></thead>
     <tbody>
       <tr><td>BNI</td><td>Transaction Inquiry (Account Information)</td><td class="ok">Aktif</td><td>PDF digital. Mutasi beberapa bulan dalam satu PDF didukung.</td></tr>
+      <tr><td>CIMB Niaga</td><td>Laporan Transaksi / Account Statement</td><td class="ok">Aktif</td><td>PDF digital. Beberapa bulan dalam satu PDF didukung; saldo akhir tiap bulan ikut dicek.</td></tr>
       <tr><td>BRI</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF untuk dibuatkan pembacanya.</td></tr>
       <tr><td>Mandiri</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
       <tr><td>BCA</td><td>-</td><td class="no">Belum tersedia</td><td>Perlu contoh PDF.</td></tr>
@@ -260,7 +261,7 @@ $('proc').addEventListener('click', async () => {
     try {
       const buf = new Uint8Array(await f.arrayBuffer());
       const pages = await RK.extractPages(window.pdfjsLib, buf, (i, n) => { $('pb').style.width = ((k + i / n) / files.length * 100) + '%'; });
-      const res = RK.parseBNI(pages);
+      const res = RK.parse(pages);
       res.txns.forEach(t => { t.auto = t.net; t.autoReason = t.netReason; });
       const c = res.checks, P = res.periods;
       log('    Rekening ' + res.meta.account + ' / ' + res.meta.name);
@@ -270,7 +271,7 @@ $('proc').addEventListener('click', async () => {
       log('    Netting otomatis: ' + res.txns.filter(t => t.net).length + ' transaksi');
       results.push({fileName: f.name, res});
     } catch (e) {
-      log('    GAGAL: ' + (String(e && e.message) === 'FORMAT' ? 'format belum didukung (tabel BNI Transaction Inquiry tidak ditemukan, atau PDF hasil scan)' : (e && e.message || e)), 'e');
+      log('    GAGAL: ' + (String(e && e.message) === 'FORMAT' ? 'format belum didukung (bukan BNI Transaction Inquiry / CIMB Niaga Account Statement, atau PDF hasil scan)' : (e && e.message || e)), 'e');
     }
   }
   $('pb').style.width = '100%';

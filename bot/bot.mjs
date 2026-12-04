@@ -1,6 +1,6 @@
 /*
  * Bot WhatsApp Olah Rekening Koran.
- * Kirim PDF rekening koran BNI ke nomor bot -> bot membalas file Excel.
+ * Kirim PDF rekening koran BNI/CIMB Niaga ke nomor bot -> bot membalas file Excel.
  * Tulis SME, BB atau CONVERT di keterangan PDF untuk jenis hasil lain (default ALL).
  *
  * Jalankan: npm run bot   (pertama kali: scan QR dengan WhatsApp di HP nomor bot)
@@ -43,7 +43,7 @@ const AI_EFFORT = (config.aiEffort || 'medium');
 
 const HELP = [
   '*Olah Rekening Koran*',
-  'Kirim PDF rekening koran BNI (Transaction Inquiry) ke chat ini, nanti saya balas dengan file Excel.',
+  'Kirim PDF rekening koran BNI (Transaction Inquiry) atau CIMB Niaga (Account Statement) ke chat ini, nanti saya balas dengan file Excel.',
   'Jenis hasil bisa dipilih lewat keterangan (caption) PDF: *ALL* (default), *SME*, *BB*, atau *CONVERT*.',
   ...(AI_ON ? [
     '',
@@ -100,7 +100,7 @@ async function handle(sock, msg) {
     }
     const isAnalyze = /^(analisa|analisis|analyze)$/.test(cmd);
     if (isAnalyze && !hasStatements(jid)) {
-      await sock.sendMessage(jid, { text: 'Kirim dulu PDF rekening koran BNI, lalu ketik *analisa*.' }, { quoted: msg });
+      await sock.sendMessage(jid, { text: 'Kirim dulu PDF rekening koran (BNI/CIMB Niaga), lalu ketik *analisa*.' }, { quoted: msg });
       return;
     }
     await sock.sendPresenceUpdate('composing', jid).catch(() => {});
@@ -141,7 +141,7 @@ async function handle(sock, msg) {
     say(`Selesai: ${out.fileName}${out.ok ? '' : ' (ADA SELISIH)'}`);
   } catch (e) {
     const kind = e && (e.message === 'FORMAT' ? 'FORMAT' : e.name);
-    const msgText = kind === 'FORMAT' ? 'Format belum didukung: tabel BNI Transaction Inquiry tidak ditemukan, atau PDF hasil scan/foto.'
+    const msgText = kind === 'FORMAT' ? 'Format belum didukung: bukan BNI Transaction Inquiry / CIMB Niaga Account Statement, atau PDF hasil scan/foto.'
       : kind === 'PasswordException' ? 'PDF ini dikunci kata sandi. Buka kuncinya dulu lalu kirim ulang.'
       : kind === 'InvalidPDFException' ? 'File PDF rusak atau tidak lengkap. Coba unduh ulang lalu kirim lagi.'
       : 'Gagal memproses PDF: ' + (e && e.message || e);
