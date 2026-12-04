@@ -6,7 +6,7 @@
  *   node rk.cjs daftar                                  rekening yang sudah diproses
  *   node rk.cjs hapus <folder|semua>                    hapus data rekening
  *
- * Hasil disimpan di $RK_DATA_DIR (default ~/.openclaw/workspace/data/rekening-koran).
+ * Hasil disimpan di $RK_DATA_DIR (default <workspace agen>/data/rekening-koran).
  * Output selalu satu baris JSON di stdout supaya mudah dibaca agen.
  */
 'use strict';
@@ -15,7 +15,8 @@ const os = require('os');
 const path = require('path');
 const { processPdf, resultTypeFrom, statementText } = require('../lib/rk-node.js');
 
-const DATA_DIR = process.env.RK_DATA_DIR || path.join(os.homedir(), '.openclaw', 'workspace', 'data', 'rekening-koran');
+// Default: <workspace>/data/rekening-koran, workspace = 3 tingkat di atas file ini (skills/rekening-koran/scripts).
+const DATA_DIR = process.env.RK_DATA_DIR || path.join(__dirname, '..', '..', '..', 'data', 'rekening-koran');
 const out = o => { process.stdout.write(JSON.stringify(o) + '\n'); };
 const p2 = n => String(n).padStart(2, '0');
 

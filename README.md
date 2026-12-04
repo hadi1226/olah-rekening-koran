@@ -21,8 +21,11 @@ PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen men
 - Sumber: `openclaw-skill/rekening-koran/` (`SKILL.md`, `scripts/rk.cjs`); logika Node bersama di `src/rk-node.js`.
 - Pasang/perbarui (di Ubuntu), juga setiap kali `src/core.js` berubah:
   `bash /mnt/c/Users/User/Documents/PDFXtractor/olah-rekening-koran/openclaw-skill/install.sh`
-- Cek: `openclaw skills info rekening-koran --agent main`
-- Data hasil di `~/.openclaw/workspace/data/rekening-koran/` (diblok `.gitignore` di folder itu).
+- Skill dipasang ke agen tersendiri `rk` (workspace `~/.openclaw/workspace-rk`), bukan ke bot lain.
+  Agen `rk` punya akun WhatsApp sendiri (`channels.whatsapp.accounts.rk`, nomor khusus, allowlist, grup mati)
+  dengan rute `rk <- whatsapp accountId=rk`. Tautkan nomornya: `openclaw channels login --channel whatsapp --account rk`.
+- Cek: `openclaw skills info rekening-koran --agent rk`
+- Data hasil di `~/.openclaw/workspace-rk/data/rekening-koran/` (diblok `.gitignore` di folder itu).
 
 ## Bot WhatsApp mandiri (alternatif, tidak dipakai bila ada OpenClaw)
 Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).

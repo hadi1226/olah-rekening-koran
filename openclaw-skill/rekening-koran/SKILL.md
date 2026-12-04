@@ -7,7 +7,7 @@ description: Olah PDF rekening koran BNI (Transaction Inquiry) menjadi Excel (Da
 
 Tugasmu: mengubah PDF rekening koran BNI menjadi Excel siap analisa, lalu menjawab pertanyaan dan menganalisa rekening itu. Angka harus tepat: semua angka diambil atau dihitung dari data hasil skrip, tidak pernah ditebak.
 
-Alat: `node ~/.openclaw/workspace/skills/rekening-koran/scripts/rk.cjs` (disebut `rk` di bawah). Keluarannya selalu satu baris JSON.
+Alat: `node ~/.openclaw/workspace-rk/skills/rekening-koran/scripts/rk.cjs` (disebut `rk` di bawah). Keluarannya selalu satu baris JSON.
 
 ## 1. Saat PDF rekening koran masuk
 
