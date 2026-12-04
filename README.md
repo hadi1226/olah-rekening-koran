@@ -14,6 +14,21 @@ Semua proses berjalan di browser; PDF tidak di-upload ke server mana pun.
 1. `python build.py`, lalu buka `index.html` di browser (perlu internet untuk memuat pdf.js, ExcelJS, JSZip dari cdnjs).
 2. Uji: `npm install` lalu `node test/run-test.js path/ke/rekening.pdf`.
 
+## Bot WhatsApp
+Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).
+Tulis `SME`, `BB` atau `CONVERT` di keterangan PDF untuk jenis hasil lain (default `ALL`).
+
+1. `npm install`, lalu salin `bot/config.example.json` ke `bot/config.json`.
+2. `npm run bot`, scan QR dengan WhatsApp nomor bot (Perangkat tertaut > Tautkan perangkat).
+   Atau isi `pairingPhone` (nomor bot, format 62...) untuk login dengan kode tanpa QR.
+3. Isi `allowed` di `bot/config.json` dengan nomor yang boleh memakai bot (format 62...), lalu jalankan ulang.
+   Selama kosong, semua pesan diabaikan; nomor pengirim yang ditolak tampil di terminal.
+
+Catatan:
+- Memakai Baileys (WhatsApp Web, tidak resmi): pakai nomor khusus, bukan nomor utama.
+- `bot/auth/` berisi sesi login WhatsApp dan `bot/config.json` berisi nomor; keduanya diblok `.gitignore`.
+- PDF diproses di memori dan tidak disimpan ke disk. Bot hanya membalas chat pribadi, bukan grup.
+
 ## Menambah format bank lain
 Tambahkan fungsi parser baru di `src/core.js` (contoh: `parseBRI(pages)`) yang menghasilkan objek yang sama dengan `parseBNI`:
 `{ meta, periods, txns }`, lalu pilih parser berdasarkan teks khas di halaman pertama.

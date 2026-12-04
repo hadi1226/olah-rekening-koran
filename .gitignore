@@ -3,3 +3,7 @@ node_modules/
 *.xlsx
 *.zip
 test/out_*
+
+# Bot WhatsApp: sesi login (kunci akun WA) dan daftar nomor, jangan pernah di-commit
+bot/auth/
+bot/config.json
