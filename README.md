@@ -26,6 +26,8 @@ PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen men
   dengan rute `rk <- whatsapp accountId=rk`. Tautkan nomornya: `openclaw channels login --channel whatsapp --account rk`.
 - Cek: `openclaw skills info rekening-koran --agent rk`
 - Data hasil di `~/.openclaw/workspace-rk/data/rekening-koran/` (diblok `.gitignore` di folder itu).
+- Data lebih tua dari 30 hari (atur dengan `RK_RETENSI_HARI`, `0` = mati) dihapus otomatis setiap kali PDF baru
+  diproses, beserta PDF masuk dan salinan Excel di `~/.openclaw/media/`. Manual: `rk.cjs bersihkan [hari]`.
 
 ## Bot WhatsApp mandiri (alternatif, tidak dipakai bila ada OpenClaw)
 Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).

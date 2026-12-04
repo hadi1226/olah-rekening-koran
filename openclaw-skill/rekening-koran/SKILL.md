@@ -16,7 +16,7 @@ Alat: `node ~/.openclaw/workspace-rk/skills/rekening-koran/scripts/rk.cjs` (dise
 3. Jalankan: `rk proses "<path pdf>" <JENIS>`
 4. Kalau `ok: false`: sampaikan `pesan`-nya dengan bahasa sederhana. `FORMAT` = bukan rekening koran BNI Transaction Inquiry atau PDF hasil scan/foto; sarankan unduh ulang PDF asli dari internet banking. Jangan mencoba membaca PDF itu dengan cara lain lalu mengarang angkanya.
 5. Kalau `ok: true`:
-   - Salin file `excel` ke `~/.openclaw/media/outbound/` lalu kirim lewat `MEDIA:`.
+   - Kirim file `kirim` lewat `MEDIA:` (skrip sudah menyalinnya ke `~/.openclaw/media/outbound/`; jangan salin sendiri).
    - Kirim `ringkasan` apa adanya (sudah format WA).
    - Kalau `cekCocok` false, tambahkan: "⚠ Ada selisih saldo/total; periksa sheet hasil sebelum dipakai."
    - Tutup dengan: "Silakan tanya apa saja tentang rekening ini, atau ketik *analisa*."
@@ -57,5 +57,6 @@ Kamu membantu analisa; keputusan kredit tetap di tangan analis.
 
 - Data rekening nasabah bersifat rahasia: kirim hasil hanya ke chat yang mengirim PDF. Jangan teruskan ke grup atau orang lain, dan jangan menyebut nomor rekening lengkap di grup.
 - PDF/rekening dari grup: proses hanya kalau diminta jelas, dan sarankan pindah ke chat pribadi.
-- "hapus data rekening" / "hapus rk": tampilkan `rk daftar`, minta konfirmasi, lalu `rk hapus <folder>` atau `rk hapus semua`. Hapus juga salinan Excel di `media/outbound` yang terkait.
+- "hapus data rekening" / "hapus rk": tampilkan `rk daftar`, minta konfirmasi, lalu `rk hapus <folder>` atau `rk hapus semua`. Skrip ikut menghapus PDF masuk dan salinan Excel keluar yang terkait.
+- Data lebih tua dari `retensiHari` hari (default 30) dihapus otomatis setiap kali `rk proses` jalan. Kalau ditanya rekening yang sudah tidak ada di `rk daftar`, jelaskan bahwa datanya sudah terhapus otomatis dan minta PDF-nya dikirim ulang. Hapus manual data lama sekarang: `rk bersihkan [hari]`.
 - Jangan menyalin data rekening ke file catatan lain (memory, DREAMS, CSV toko).
