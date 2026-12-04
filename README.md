@@ -24,6 +24,13 @@ Tulis `SME`, `BB` atau `CONVERT` di keterangan PDF untuk jenis hasil lain (defau
 3. Isi `allowed` di `bot/config.json` dengan nomor yang boleh memakai bot (format 62...), lalu jalankan ulang.
    Selama kosong, semua pesan diabaikan; nomor pengirim yang ditolak tampil di terminal.
 
+Tanya-jawab AI (`bot/ai.mjs`, Claude Opus 5.5 lewat Anthropic API):
+- Setelah PDF diproses, tanya apa saja di chat itu; ketik `analisa` untuk analisa lengkap, `hapus` untuk menghapus data.
+- Kunci API: buat di https://platform.claude.com/settings/keys lalu simpan di `bot/anthropic-key.txt`
+  (diblok `.gitignore`), atau pakai `ANTHROPIC_API_KEY` / `ant auth login`. Tanpa kunci, bot tetap membuat Excel.
+- Data transaksi dikirim ke Anthropic untuk dijawab; data dan riwayat chat hanya disimpan di RAM (hilang saat bot dimatikan).
+- `bot/config.json`: `"ai": false` mematikan AI, `"aiEffort": "low" | "medium" | "high"` (default medium; `analisa` selalu high).
+
 Catatan:
 - Memakai Baileys (WhatsApp Web, tidak resmi): pakai nomor khusus, bukan nomor utama.
 - `bot/auth/` berisi sesi login WhatsApp dan `bot/config.json` berisi nomor; keduanya diblok `.gitignore`.

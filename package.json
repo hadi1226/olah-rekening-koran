@@ -9,6 +9,7 @@
     "bot": "node bot/bot.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "baileys": "7.0.1",
     "exceljs": "4.4.0",
     "pdfjs-dist": "3.11.174",

@@ -21,7 +21,7 @@ function resultTypeFrom(text) {
 }
 
 /**
- * @returns {{xlsx: Buffer, fileName: string, summary: string, ok: boolean}}
+ * @returns {{xlsx: Buffer, fileName: string, summary: string, ok: boolean, res: object}} res = hasil parseBNI
  * Melempar Error('FORMAT') kalau PDF bukan BNI Transaction Inquiry atau hasil scan.
  */
 async function processPdf(buffer, pdfName, resultType = 'ALL') {
@@ -44,7 +44,7 @@ async function processPdf(buffer, pdfName, resultType = 'ALL') {
     `Cek total vs header PDF: ${c.totalsOk ? 'COCOK' : 'ADA SELISIH'}`,
     `Result type: ${rt === 'CONVERT' ? 'CONVERT ONLY' : rt}`
   ].join('\n');
-  return { xlsx, fileName: outName(pdfName, rt), summary, ok };
+  return { xlsx, fileName: outName(pdfName, rt), summary, ok, res };
 }
 
 module.exports = { processPdf, resultTypeFrom, RESULT_TYPES };

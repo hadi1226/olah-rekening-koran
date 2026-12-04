@@ -16,6 +16,8 @@ import makeWASocket, {
 import pino from 'pino';
 import qrcode from 'qrcode-terminal';
 
+import { ANALYZE_PROMPT, addStatement, aiErrorText, ask, clearChat, hasStatements } from './ai.mjs';
+
 const require = createRequire(import.meta.url);
 const { processPdf, resultTypeFrom } = require('./process.cjs');
 
@@ -36,12 +38,23 @@ const time = () => new Date().toLocaleTimeString('id-ID', { hour12: false });
 const say = (...a) => console.log(`[${time()}]`, ...a);
 const logger = pino({ level: 'silent' });
 
+const AI_ON = config.ai !== false;
+const AI_EFFORT = (config.aiEffort || 'medium');
+
 const HELP = [
   '*Olah Rekening Koran*',
   'Kirim PDF rekening koran BNI (Transaction Inquiry) ke chat ini, nanti saya balas dengan file Excel.',
-  '',
   'Jenis hasil bisa dipilih lewat keterangan (caption) PDF: *ALL* (default), *SME*, *BB*, atau *CONVERT*.',
-  'PDF hanya diproses di komputer bot dan tidak disimpan.'
+  ...(AI_ON ? [
+    '',
+    'Setelah itu tanya apa saja tentang rekening itu, misalnya:',
+    '- _berapa total kredit bulan Maret?_',
+    '- _siapa 5 pengirim dana terbesar?_',
+    '- _ada transaksi mencurigakan?_',
+    'Ketik *analisa* untuk analisa lengkap, *hapus* untuk menghapus data rekening dari bot.',
+    '',
+    '_Data transaksi dikirim ke Claude (Anthropic) untuk dijawab. PDF tidak disimpan._'
+  ] : ['', 'PDF hanya diproses di komputer bot dan tidak disimpan.'])
 ].join('\n');
 
 // Proses satu per satu supaya komputer tidak berat kalau beberapa PDF datang bersamaan.
@@ -73,7 +86,35 @@ async function handle(sock, msg) {
   const doc = pdfOf(m);
 
   if (!doc) {
-    if (textOf(m).trim()) await sock.sendMessage(jid, { text: HELP }, { quoted: msg });
+    const text = textOf(m).trim();
+    if (!text) return;
+    const cmd = text.toLowerCase().replace(/[^\w ]/g, '').trim();
+    if (!AI_ON || /^(menu|help|bantuan|halo|hai|hi|start|p)$/.test(cmd)) {
+      await sock.sendMessage(jid, { text: HELP }, { quoted: msg });
+      return;
+    }
+    if (/^(hapus|reset|clear)$/.test(cmd)) {
+      clearChat(jid);
+      await sock.sendMessage(jid, { text: 'Data rekening dan riwayat percakapan di chat ini sudah dihapus dari bot.' }, { quoted: msg });
+      return;
+    }
+    const isAnalyze = /^(analisa|analisis|analyze)$/.test(cmd);
+    if (isAnalyze && !hasStatements(jid)) {
+      await sock.sendMessage(jid, { text: 'Kirim dulu PDF rekening koran BNI, lalu ketik *analisa*.' }, { quoted: msg });
+      return;
+    }
+    await sock.sendPresenceUpdate('composing', jid).catch(() => {});
+    try {
+      const t0 = Date.now();
+      const { text: answer, usage } = await ask(jid, isAnalyze ? ANALYZE_PROMPT : text, { effort: isAnalyze ? 'high' : AI_EFFORT });
+      await sock.sendMessage(jid, { text: answer }, { quoted: msg });
+      say(`AI menjawab (${((Date.now() - t0) / 1000).toFixed(0)} dtk, token masuk ${usage.input_tokens} + cache ${usage.cache_read_input_tokens || 0}/${usage.cache_creation_input_tokens || 0}, keluar ${usage.output_tokens})`);
+    } catch (e) {
+      say('AI gagal:', e && e.message || e);
+      await sock.sendMessage(jid, { text: aiErrorText(e) }, { quoted: msg });
+    } finally {
+      sock.sendPresenceUpdate('paused', jid).catch(() => {});
+    }
     return;
   }
 
@@ -91,9 +132,11 @@ async function handle(sock, msg) {
   try {
     const buf = await downloadMediaMessage(msg, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
     const out = await processPdf(buf, name, rt);
+    if (AI_ON) addStatement(jid, out.res, name);
     await sock.sendMessage(jid, {
       document: out.xlsx, mimetype: XT, fileName: out.fileName,
-      caption: out.summary + (out.ok ? '' : '\n\n⚠ Ada selisih, periksa sheet hasil sebelum dipakai.')
+      caption: out.summary + (out.ok ? '' : '\n\n⚠ Ada selisih, periksa sheet hasil sebelum dipakai.') +
+        (AI_ON ? '\n\nSilakan tanya apa saja tentang rekening ini, atau ketik *analisa*.' : '')
     }, { quoted: msg });
     say(`Selesai: ${out.fileName}${out.ok ? '' : ' (ADA SELISIH)'}`);
   } catch (e) {

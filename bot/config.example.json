@@ -1,4 +1,6 @@
 {
   "allowed": ["6281234567890"],
-  "pairingPhone": ""
+  "pairingPhone": "",
+  "ai": true,
+  "aiEffort": "medium"
 }
