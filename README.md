@@ -28,6 +28,9 @@ PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen men
 - Data hasil di `~/.openclaw/workspace-rk/data/rekening-koran/` (diblok `.gitignore` di folder itu).
 - Data lebih tua dari 30 hari (atur dengan `RK_RETENSI_HARI`, `0` = mati) dihapus otomatis setiap kali PDF baru
   diproses, beserta PDF masuk dan salinan Excel di `~/.openclaw/media/`. Manual: `rk.cjs bersihkan [hari]`.
+- Contoh format bank lain: kirim PDF-nya ke bot, setujui "simpan sebagai contoh" dan sebut banknya.
+  Tersimpan di `~/.openclaw/workspace-rk/data/contoh-format/<bank>/` (PDF + info `.json`, diblok `.gitignore`,
+  tidak ikut retensi). Dari situ parser baru dibuat di `src/core.js` (lihat "Menambah format bank lain").
 
 ## Bot WhatsApp mandiri (alternatif, tidak dipakai bila ada OpenClaw)
 Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).

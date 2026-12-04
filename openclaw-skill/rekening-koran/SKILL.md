@@ -14,7 +14,19 @@ Alat: `node ~/.openclaw/workspace-rk/skills/rekening-koran/scripts/rk.cjs` (dise
 1. Cari path PDF yang masuk (biasanya di `~/.openclaw/media/inbound/`).
 2. Jenis hasil dari keterangan pesan: `SME`, `BB`, atau `CONVERT`; tanpa keterangan = `ALL`.
 3. Jalankan: `rk proses "<path pdf>" <JENIS>`
-4. Kalau `ok: false`: sampaikan `pesan`-nya dengan bahasa sederhana. `FORMAT` = bukan rekening koran BNI Transaction Inquiry atau PDF hasil scan/foto; sarankan unduh ulang PDF asli dari internet banking. Jangan mencoba membaca PDF itu dengan cara lain lalu mengarang angkanya.
+4. Kalau `ok: false`: sampaikan `pesan`-nya dengan bahasa sederhana. Jangan mencoba membaca PDF itu dengan cara lain lalu mengarang angkanya.
+   - `SCAN` = PDF hasil scan/foto; sarankan unduh ulang PDF asli dari internet banking.
+   - `FORMAT` = bank atau jenis laporan lain yang belum didukung. Tawarkan: "Format ini belum didukung. Mau saya simpan sebagai contoh supaya nanti dibuatkan pembacanya? Ini rekening bank apa?" (lihat bagian 1a).
+
+## 1a. Mengumpulkan contoh format bank baru
+
+Hanya kalau pengguna setuju (atau dari awal bilang "ini contoh format BRI", "simpan contoh", dsb.):
+1. Pastikan nama bank (BRI, Mandiri, BCA, BSI, ...) dan, kalau ada, jenis laporannya (e-statement, mutasi CMS, rekening koran cabang).
+2. Jalankan: `rk contoh "<path pdf>" <bank> <keterangan jenis laporan>`
+3. Balas singkat: tersimpan sebagai contoh *<bank>* (sudah `jumlahContoh` contoh). Kalau `duplikat`, bilang PDF itu sudah pernah disimpan. Sarankan 2–3 contoh per bank dari rekening/periode berbeda, PDF asli (bukan scan).
+4. Jelaskan: pembaca format baru dibuat oleh admin di laptop, bukan langsung di chat ini. Jangan menjanjikan kapan selesai, dan jangan mencoba mengolah PDF contoh itu jadi Excel sendiri.
+- "contoh apa saja yang sudah ada?": `rk daftar-contoh`.
+- Contoh disimpan terpisah dan tidak ikut terhapus otomatis 30 hari.
 5. Kalau `ok: true`:
    - Kirim file `kirim` lewat `MEDIA:` (skrip sudah menyalinnya ke `~/.openclaw/media/outbound/`; jangan salin sendiri).
    - Kirim `ringkasan` apa adanya (sudah format WA).

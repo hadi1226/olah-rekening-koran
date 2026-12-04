@@ -92,4 +92,15 @@ function statementText(res, fileName) {
   return lines.join('\n');
 }
 
-module.exports = { processPdf, resultTypeFrom, statementText, RESULT_TYPES };
+/**
+ * Info dasar PDF tanpa mengurai formatnya: jumlah halaman dan apakah ada lapisan teks
+ * (PDF hasil scan/foto hanya berisi gambar, tidak bisa dibaca parser mana pun).
+ * @returns {Promise<{halaman: number, teks: number, adaTeks: boolean}>} teks = jumlah potongan teks
+ */
+async function pdfInfo(buffer) {
+  const pages = await RK.extractPages(pdfjsLib, new Uint8Array(buffer));
+  const teks = pages.reduce((a, p) => a + p.items.length, 0);
+  return { halaman: pages.length, teks, adaTeks: teks >= 10 * Math.max(1, pages.length) }; // rata-rata ≥10 potongan teks per halaman
+}
+
+module.exports = { processPdf, pdfInfo, resultTypeFrom, statementText, RESULT_TYPES };

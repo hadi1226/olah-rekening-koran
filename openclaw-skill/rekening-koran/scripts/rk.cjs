@@ -6,6 +6,8 @@
  *   node rk.cjs daftar                                  rekening yang sudah diproses
  *   node rk.cjs hapus <folder|semua>                    hapus data rekening
  *   node rk.cjs bersihkan [hari]                        hapus data yang lebih tua dari N hari
+ *   node rk.cjs contoh <pdf> <bank> [keterangan]        simpan PDF format belum didukung sebagai contoh
+ *   node rk.cjs daftar-contoh                           jumlah contoh per bank
  *
  * Hasil disimpan di $RK_DATA_DIR (default <workspace agen>/data/rekening-koran).
  * Data lebih tua dari $RK_RETENSI_HARI hari (default 30; 0 = mati) dihapus otomatis setiap kali
@@ -16,7 +18,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { processPdf, resultTypeFrom, statementText } = require('../lib/rk-node.js');
+const { processPdf, pdfInfo, resultTypeFrom, statementText } = require('../lib/rk-node.js');
 
 // Default: <workspace>/data/rekening-koran, workspace = 3 tingkat di atas file ini (skills/rekening-koran/scripts).
 const DATA_DIR = process.env.RK_DATA_DIR || path.join(__dirname, '..', '..', '..', 'data', 'rekening-koran');
@@ -80,8 +82,13 @@ async function proses(pdfPath, typeArg) {
   try {
     r = await processPdf(fs.readFileSync(pdfPath), name, rt);
   } catch (e) {
-    const kind = e && (e.message === 'FORMAT' ? 'FORMAT' : e.name);
-    const pesan = kind === 'FORMAT' ? 'Format belum didukung: tabel BNI Transaction Inquiry tidak ditemukan, atau PDF hasil scan/foto.'
+    let kind = e && (e.message === 'FORMAT' ? 'FORMAT' : e.name);
+    // Bedakan PDF bank/format lain (bisa dijadikan contoh) dari PDF hasil scan (tidak bisa dibaca sama sekali).
+    if (kind === 'FORMAT') {
+      try { if (!(await pdfInfo(fs.readFileSync(pdfPath))).adaTeks) kind = 'SCAN'; } catch { /* tetap FORMAT */ }
+    }
+    const pesan = kind === 'FORMAT' ? 'Format belum didukung: bukan rekening koran BNI Transaction Inquiry. Bisa disimpan sebagai contoh format bank baru.'
+      : kind === 'SCAN' ? 'PDF ini hasil scan/foto (tidak ada teks), jadi tidak bisa dibaca. Unduh ulang PDF asli dari internet banking.'
       : kind === 'PasswordException' ? 'PDF dikunci kata sandi. Minta pengirim membuka kuncinya dulu.'
       : kind === 'InvalidPDFException' ? 'File PDF rusak atau tidak lengkap.'
       : 'Gagal memproses PDF: ' + (e && e.message || e);
@@ -104,6 +111,44 @@ async function proses(pdfPath, typeArg) {
   let dibersihkan = 0;
   try { dibersihkan = bersihkanLama(RETENSI_HARI); } catch { /* abaikan */ }
   out({ ok: true, cekCocok: r.ok, folder: dir, excel, kirim, data, transaksi: r.res.txns.length, ringkasan: r.summary, dibersihkan, retensiHari: RETENSI_HARI });
+}
+
+// Contoh PDF format bank yang belum didukung, untuk dibuatkan parser nanti. Tidak ikut retensi otomatis.
+function contohDir() {
+  const dir = path.resolve(process.env.RK_CONTOH_DIR || path.join(DATA_DIR, '..', 'contoh-format'));
+  fs.mkdirSync(dir, { recursive: true });
+  const gi = path.join(dir, '.gitignore');
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Contoh PDF rekening nasabah: jangan di-commit\n*\n');
+  return dir;
+}
+
+async function contoh(pdfPath, bank, ...ket) {
+  if (!pdfPath || !fs.existsSync(pdfPath)) return out({ ok: false, error: 'FILE_TIDAK_ADA', pesan: 'File PDF tidak ditemukan: ' + pdfPath });
+  const b = String(bank || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+  if (!b) return out({ ok: false, error: 'BANK_KOSONG', pesan: 'Sebutkan nama bank, contoh: contoh <pdf> bri "e-statement"' });
+  const buf = fs.readFileSync(pdfPath);
+  let info;
+  try { info = await pdfInfo(buf); } catch (e) { return out({ ok: false, error: 'PDF_RUSAK', pesan: 'PDF tidak bisa dibuka: ' + (e && e.message || e) }); }
+  if (!info.adaTeks) return out({ ok: false, error: 'SCAN', pesan: 'PDF ini hasil scan/foto (tidak ada teks), tidak berguna sebagai contoh. Kirim PDF asli dari internet banking.' });
+  const hash = require('crypto').createHash('sha256').update(buf).digest('hex');
+  const root = contohDir(), dir = path.join(root, b);
+  fs.mkdirSync(dir, { recursive: true });
+  const ada = fs.readdirSync(dir).filter(f => f.endsWith('.json')).find(f => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).sha256 === hash; } catch { return false; } });
+  if (ada) return out({ ok: true, duplikat: true, bank: b, pesan: 'PDF yang sama sudah tersimpan sebagai contoh ' + b + '.', jumlahContoh: fs.readdirSync(dir).filter(f => f.endsWith('.pdf')).length });
+  const d = new Date();
+  const base = `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}-${slug(path.basename(pdfPath))}`;
+  fs.writeFileSync(path.join(dir, base + '.pdf'), buf);
+  fs.writeFileSync(path.join(dir, base + '.json'), JSON.stringify({ bank: b, keterangan: ket.join(' '), namaAsli: path.basename(pdfPath), halaman: info.halaman, disimpan: d.toISOString(), sha256: hash }, null, 1) + '\n');
+  out({ ok: true, bank: b, halaman: info.halaman, jumlahContoh: fs.readdirSync(dir).filter(f => f.endsWith('.pdf')).length });
+}
+
+function daftarContoh() {
+  const root = contohDir();
+  const bank = fs.readdirSync(root, { withFileTypes: true }).filter(x => x.isDirectory()).map(x => {
+    const pdf = fs.readdirSync(path.join(root, x.name)).filter(f => f.endsWith('.pdf'));
+    return { bank: x.name, jumlah: pdf.length };
+  });
+  out({ ok: true, folder: root, bank });
 }
 
 function bersihkan(arg) {
@@ -134,11 +179,13 @@ function hapus(target) {
   out({ ok: true, dihapus: dirs.length });
 }
 
-const [cmd, a1, a2] = process.argv.slice(2);
+const [cmd, a1, a2, ...rest] = process.argv.slice(2);
 (async () => {
   if (cmd === 'proses') await proses(a1, a2);
   else if (cmd === 'daftar') daftar();
   else if (cmd === 'hapus') hapus(a1);
   else if (cmd === 'bersihkan') bersihkan(a1);
-  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari]' });
+  else if (cmd === 'contoh') await contoh(a1, a2, ...rest);
+  else if (cmd === 'daftar-contoh') daftarContoh();
+  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh' });
 })().catch(e => { out({ ok: false, error: 'ERROR', pesan: String(e && e.message || e) }); process.exitCode = 1; });
