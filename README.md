@@ -14,7 +14,17 @@ Semua proses berjalan di browser; PDF tidak di-upload ke server mana pun.
 1. `python build.py`, lalu buka `index.html` di browser (perlu internet untuk memuat pdf.js, ExcelJS, JSZip dari cdnjs).
 2. Uji: `npm install` lalu `node test/run-test.js path/ke/rekening.pdf`.
 
-## Bot WhatsApp
+## Skill OpenClaw (cara utama untuk WhatsApp)
+Skill `rekening-koran` untuk agen OpenClaw (WSL/Ubuntu, runtime Claude Code dengan langganan Claude):
+PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen menjawab pertanyaan dan menganalisa dari datanya.
+
+- Sumber: `openclaw-skill/rekening-koran/` (`SKILL.md`, `scripts/rk.cjs`); logika Node bersama di `src/rk-node.js`.
+- Pasang/perbarui (di Ubuntu), juga setiap kali `src/core.js` berubah:
+  `bash /mnt/c/Users/User/Documents/PDFXtractor/olah-rekening-koran/openclaw-skill/install.sh`
+- Cek: `openclaw skills info rekening-koran --agent main`
+- Data hasil di `~/.openclaw/workspace/data/rekening-koran/` (diblok `.gitignore` di folder itu).
+
+## Bot WhatsApp mandiri (alternatif, tidak dipakai bila ada OpenClaw)
 Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).
 Tulis `SME`, `BB` atau `CONVERT` di keterangan PDF untuk jenis hasil lain (default `ALL`).
 

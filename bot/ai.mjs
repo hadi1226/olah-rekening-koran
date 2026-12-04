@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
-const RK = require('../src/core.js');
 
 const MODEL = 'claude-opus-5-5';
 const MAX_HISTORY = 10;      // tanya-jawab terakhir yang diingat per chat
@@ -47,47 +46,7 @@ Format untuk WhatsApp:
 
 export const ANALYZE_PROMPT = 'Buat analisa lengkap rekening koran ini: profil arus kas per bulan (masuk, keluar, netto), saldo terendah dan rata-rata, 5 counterparty kredit dan debit terbesar, tanda bahaya (negative info, setoran tunai besar, round-trip, ketergantungan pada sedikit pihak), lalu kesimpulan dan hal yang perlu diverifikasi.';
 
-const n0 = v => Math.round(v || 0).toLocaleString('id-ID');
-
-/** Ubah hasil parseBNI menjadi teks ringkas untuk konteks Claude. */
-export function statementText(res, fileName) {
-  const M = res.meta, c = res.checks;
-  const lines = [];
-  lines.push(`=== REKENING: ${fileName} ===`);
-  lines.push(`Bank ${M.bank || 'BNI'} | No. rekening ${M.account || '-'} | Nama ${M.name || '-'} | Mata uang ${M.currency || 'IDR'}`);
-  lines.push(`Cek saldo berjalan: ${c.balanceOk ? 'COCOK' : 'SELISIH di ' + c.badRows.length + ' baris'} | Cek total vs header PDF: ${c.totalsOk ? 'COCOK' : 'ADA SELISIH'}`);
-
-  lines.push('', 'RINGKASAN PER BULAN (frekuensi, nominal, nominal netting)');
-  const sums = RK.summary(res);
-  res.periods.forEach((p, i) => {
-    const s = sums[i];
-    const ending = p.begin - s.nd + s.nk;
-    const bals = res.txns.filter(t => t.period === p.idx && t.balance !== null).map(t => t.balance);
-    const low = bals.length ? Math.min(p.begin, ...bals) : p.begin;
-    lines.push(`${s.label} (${RK.fmtD(p.start)}-${RK.fmtD(p.end)}): saldo awal Rp ${n0(p.begin)}, saldo akhir Rp ${n0(ending)}, saldo terendah Rp ${n0(low)}; ` +
-      `debet ${s.fd}x Rp ${n0(s.nd)} (netting Rp ${n0(s.nnd)}); kredit ${s.fk}x Rp ${n0(s.nk)} (netting Rp ${n0(s.nnk)})`);
-  });
-
-  const cps = new Map();
-  for (const t of res.txns) {
-    const k = t.cp || '(tanpa nama)';
-    const e = cps.get(k) || { fd: 0, d: 0, fk: 0, k: 0 };
-    if (t.debit) { e.fd++; e.d += t.debit; }
-    if (t.credit) { e.fk++; e.k += t.credit; }
-    cps.set(k, e);
-  }
-  const top = (key, cnt) => [...cps.entries()].filter(([, e]) => e[key] > 0).sort((a, b) => b[1][key] - a[1][key]).slice(0, 15)
-    .map(([nm, e]) => `- ${nm}: ${e[cnt]}x Rp ${n0(e[key])}`);
-  lines.push('', 'COUNTERPARTY KREDIT TERBESAR', ...top('k', 'fk'));
-  lines.push('', 'COUNTERPARTY DEBET TERBESAR', ...top('d', 'fd'));
-
-  lines.push('', 'DAFTAR TRANSAKSI (no | tanggal | counterparty | keterangan | debet | kredit | saldo | N | NI)');
-  for (const t of res.txns) {
-    lines.push([t.no, RK.fmtD(t.date), t.cp, t.desc.replace(/\|/g, '/').replace(/\s+/g, ' ').trim(), t.debit ? n0(t.debit) : '', t.credit ? n0(t.credit) : '',
-      t.balance === null ? '' : n0(t.balance), t.net ? 'N:' + t.netReason : '', t.neg ? 'NI' : ''].join(' | '));
-  }
-  return lines.join('\n');
-}
+export const { statementText } = require('../src/rk-node.js');
 
 /** Memori per chat: rekening yang sudah dikirim dan riwayat tanya-jawab. Hanya di RAM. */
 const chats = new Map();

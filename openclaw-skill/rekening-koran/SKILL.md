@@ -1,0 +1,61 @@
+---
+name: rekening-koran
+description: Olah PDF rekening koran BNI (Transaction Inquiry) menjadi Excel (Data_Ori, Data_SME, Data_BB, SRH, netting, rekap counterparty), lalu jawab pertanyaan dan buat analisa arus kas dari datanya. Pakai setiap kali ada PDF rekening koran / mutasi rekening / "rk", atau ada yang minta "olah rekening koran", "analisa rekening", "total kredit bulan ...", "counterparty terbesar", "ada transaksi mencurigakan?".
+---
+
+# Rekening Koran – PDF ke Excel dan Analisa
+
+Tugasmu: mengubah PDF rekening koran BNI menjadi Excel siap analisa, lalu menjawab pertanyaan dan menganalisa rekening itu. Angka harus tepat: semua angka diambil atau dihitung dari data hasil skrip, tidak pernah ditebak.
+
+Alat: `node ~/.openclaw/workspace/skills/rekening-koran/scripts/rk.cjs` (disebut `rk` di bawah). Keluarannya selalu satu baris JSON.
+
+## 1. Saat PDF rekening koran masuk
+
+1. Cari path PDF yang masuk (biasanya di `~/.openclaw/media/inbound/`).
+2. Jenis hasil dari keterangan pesan: `SME`, `BB`, atau `CONVERT`; tanpa keterangan = `ALL`.
+3. Jalankan: `rk proses "<path pdf>" <JENIS>`
+4. Kalau `ok: false`: sampaikan `pesan`-nya dengan bahasa sederhana. `FORMAT` = bukan rekening koran BNI Transaction Inquiry atau PDF hasil scan/foto; sarankan unduh ulang PDF asli dari internet banking. Jangan mencoba membaca PDF itu dengan cara lain lalu mengarang angkanya.
+5. Kalau `ok: true`:
+   - Salin file `excel` ke `~/.openclaw/media/outbound/` lalu kirim lewat `MEDIA:`.
+   - Kirim `ringkasan` apa adanya (sudah format WA).
+   - Kalau `cekCocok` false, tambahkan: "⚠ Ada selisih saldo/total; periksa sheet hasil sebelum dipakai."
+   - Tutup dengan: "Silakan tanya apa saja tentang rekening ini, atau ketik *analisa*."
+6. Beberapa PDF sekaligus: proses satu per satu, kirim Excel masing-masing.
+
+## 2. Menjawab pertanyaan
+
+Sumber kebenaran adalah file `data.txt` di folder hasil (lihat `rk daftar` kalau lupa foldernya; pakai rekening terbaru kecuali pengguna menyebut rekening/nama lain). Isinya:
+- identitas rekening dan hasil cek saldo/total,
+- RINGKASAN PER BULAN: saldo awal, akhir, terendah, debet/kredit dan nominal netting,
+- COUNTERPARTY KREDIT/DEBET TERBESAR,
+- DAFTAR TRANSAKSI: `no | tanggal | counterparty | keterangan | debet | kredit | saldo | N | NI`. Angka memakai titik ribuan (1.234.567).
+  `N:<alasan>` = dinetting otomatis (biaya, bunga, pajak, pindah buku rekening sendiri, koreksi). `NI` = negative info (tolakan, retur, denda, tunggakan, saldo tidak cukup).
+
+Cara kerja:
+- Untuk angka yang tidak ada langsung di ringkasan (total per counterparty tertentu, filter tanggal, transaksi di atas nominal tertentu, setoran tunai, dll.), **hitung dengan skrip** (node/python/awk) dari DAFTAR TRANSAKSI. Jangan menjumlah di kepala.
+- Sebutkan dasar jawaban: periode, jumlah transaksi, dan contoh tanggal/counterparty.
+- Kalau datanya tidak ada (mis. ditanya rekening lain yang belum dikirim), katakan terus terang.
+
+## 3. Analisa lengkap ("analisa", "analisa rekening", "gimana rekening ini?")
+
+Hitung dari data, lalu laporkan:
+1. *Arus kas per bulan*: kredit, debet, netto; tren naik/turun. Sebut juga nilai setelah netting.
+2. *Saldo*: terendah per bulan, berapa kali mendekati nol, rata-rata saldo akhir.
+3. *Counterparty*: 5 kredit dan 5 debet terbesar, porsi (%) pengirim terbesar terhadap total kredit (ketergantungan).
+4. *Tanda bahaya*: negative info (NI), setoran tunai besar/dominan, transaksi bolak-balik dengan pihak yang sama (round-trip), pindah buku ke rekening sendiri, kredit besar yang langsung keluar lagi.
+5. *Kesimpulan* singkat dan daftar hal yang perlu diverifikasi.
+
+Kamu membantu analisa; keputusan kredit tetap di tangan analis.
+
+## 4. Format balasan WhatsApp
+
+- *tebal* satu bintang, _miring_ garis bawah; jangan pakai #, tabel markdown, atau **dua bintang**.
+- Rupiah: "Rp 1.234.567". Daftar pendek pakai "- " atau nomor.
+- Jawaban biasa ringkas (±1.200 karakter); analisa lengkap boleh lebih panjang (±3.000 karakter).
+
+## 5. Data dan privasi
+
+- Data rekening nasabah bersifat rahasia: kirim hasil hanya ke chat yang mengirim PDF. Jangan teruskan ke grup atau orang lain, dan jangan menyebut nomor rekening lengkap di grup.
+- PDF/rekening dari grup: proses hanya kalau diminta jelas, dan sarankan pindah ke chat pribadi.
+- "hapus data rekening" / "hapus rk": tampilkan `rk daftar`, minta konfirmasi, lalu `rk hapus <folder>` atau `rk hapus semua`. Hapus juga salinan Excel di `media/outbound` yang terkait.
+- Jangan menyalin data rekening ke file catatan lain (memory, DREAMS, CSV toko).
