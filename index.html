@@ -2,6 +2,9 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
+<!-- CSP: halaman hanya boleh memuat dan menghubungi alamatnya sendiri, jadi PDF nasabah tidak bisa terkirim ke luar.
+     Hash skrip inline (CSP_SCRIPT_HASHES) diisi otomatis oleh build.py. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-rktO+8q4Mpwqq1YUvMiTlX1tcW9rhz8U4OVBlZPVHBw=' 'sha256-vhuQ1NQiDigK03hzhmxokH0khvKYwRXuwdK+b9PiW5w=' 'sha256-qtW9UgsgFqCkUTYzySpy2zoAAd0UYyJqSL3rz2uRLak='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olah Rekening Koran</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -199,7 +202,7 @@ var RK = (function () {
   var r2 = function (v) { return Math.round(v * 100) / 100; };
 
   async function extractPages(pdfjsLib, data, onProgress) {
-    var doc = await pdfjsLib.getDocument({ data: data, verbosity: 0 }).promise;
+    var doc = await pdfjsLib.getDocument({ data: data, verbosity: 0, isEvalSupported: false }).promise;
     var pages = [];
     for (var p = 1; p <= doc.numPages; p++) {
       var page = await doc.getPage(p);

@@ -8,7 +8,7 @@ var RK = (function () {
   var r2 = function (v) { return Math.round(v * 100) / 100; };
 
   async function extractPages(pdfjsLib, data, onProgress) {
-    var doc = await pdfjsLib.getDocument({ data: data, verbosity: 0 }).promise;
+    var doc = await pdfjsLib.getDocument({ data: data, verbosity: 0, isEvalSupported: false }).promise;
     var pages = [];
     for (var p = 1; p <= doc.numPages; p++) {
       var page = await doc.getPage(p);

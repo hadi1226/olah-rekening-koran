@@ -1,6 +1,6 @@
 // Service worker Olah Rekening Koran: simpan aplikasi agar bisa dipakai offline.
 // Naikkan VERSION setiap kali file di PRECACHE berubah, supaya cache lama diganti.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'olah-rk-' + VERSION;
 const PRECACHE = [
   './',
