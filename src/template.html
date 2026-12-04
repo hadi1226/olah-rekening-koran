@@ -184,7 +184,12 @@ tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
 
 <style>
 .sbar{display:flex;flex-wrap:wrap;gap:4px 16px;padding:3px 10px;border-top:1px solid var(--bd);background:var(--win);font-size:12px}
+.upd{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 10px;border-top:1px solid var(--bd);background:var(--sel);font-size:13px}
+.upd[hidden]{display:none}
+.upd button{border:1px solid var(--bd);background:var(--pane);padding:3px 12px;min-height:30px;cursor:pointer}
+.upd button.mar{color:var(--mar);font-weight:600}
 </style>
+<div class="upd" id="upd" role="status" hidden><span>Versi baru aplikasi sudah siap.</span><button class="mar" id="updGo">Muat ulang</button><button id="updLater">Nanti</button></div>
 <footer class="sbar"><span id="clock"></span><span class="m">(diproses di perangkat ini)</span><span id="libs"></span></footer>
 
 <script src="vendor/pdf.min.js"></script>
@@ -354,12 +359,51 @@ $('resave').addEventListener('click', async () => {
   catch (e) { $('msg').textContent = saveErr(e); }
   finally { b.disabled = false; }
 });
+// PDF dari luar halaman: menu Bagikan (Android) atau "Buka dengan" (desktop).
+function acceptFiles(list, from) {
+  if (busy) { log('Sedang memproses, file dari ' + from + ' diabaikan.', 'e'); return; }
+  const pdfs = list.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+  if (!pdfs.length) { log('Tidak ada PDF yang diterima dari ' + from + '.', 'e'); return; }
+  if (pdfs.length > 1) document.querySelector('input[name=ct][value=bulk]').checked = true;
+  files = radio('ct') === 'single' ? pdfs.slice(0, 1) : pdfs;
+  tab(1); log('PDF diterima dari ' + from + '.', 'm'); showFiles();
+}
+async function takeShared() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('share')) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const cache = await caches.open('olah-share');
+    const got = [];
+    for (const req of await cache.keys()) {
+      const res = await cache.match(req);
+      got.push(new File([await res.blob()], decodeURIComponent(res.headers.get('X-File-Name') || 'rekening.pdf'), {type: res.headers.get('Content-Type') || 'application/pdf'}));
+    }
+    await caches.delete('olah-share');
+    acceptFiles(got, 'menu Bagikan');
+  } catch (e) { log('Gagal membaca PDF yang dibagikan: ' + (e && e.message || e), 'e'); }
+}
+if ('caches' in window) takeShared();
+if ('launchQueue' in window) launchQueue.setConsumer(async p => {
+  if (p.files && p.files.length) acceptFiles(await Promise.all(p.files.map(h => h.getFile())), 'Buka dengan');
+});
+
 log('Siap. Pilih PDF dengan tombol ::: lalu klik Process.', 'm');
 }
 </script>
 <script>
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker gagal didaftarkan:', e)));
+  const sw = navigator.serviceWorker;
+  // Ada controller lama berarti ini pembaruan, bukan pemasangan pertama.
+  const hadController = !!sw.controller;
+  const upd = document.getElementById('upd');
+  sw.addEventListener('controllerchange', () => { if (hadController) upd.hidden = false; });
+  document.getElementById('updGo').addEventListener('click', () => location.reload());
+  document.getElementById('updLater').addEventListener('click', () => { upd.hidden = true; });
+  addEventListener('load', () => sw.register('sw.js').then(reg => {
+    // Aplikasi yang lama terbuka di HP: cek pembaruan setiap kali dibuka kembali.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(e => console.warn('Service worker gagal didaftarkan:', e)));
 }
 </script>
 </body>
