@@ -373,6 +373,7 @@ $('tplFile').addEventListener('change', async ev => {
     const name = f.name.replace(/\.xlsx$/i, '') + ' - terisi ' + stamp().slice(0, 10).replace(/\//g, '-') + '.xlsx';
     log('Template analisa: ' + f.name, 'm');
     r.laporan.forEach(l => log('    ' + l.sheet + ' = ' + l.bank + ' ' + l.rekening + ' (' + l.bulan.join(', ') + '): debet ' + l.nDebet + 'x Rp ' + rp(l.debet) + ', kredit ' + l.nKredit + 'x Rp ' + rp(l.kredit) + ', ' + l.dibuang + ' transaksi dinetting tidak dimasukkan'));
+    if (r.st) r.st.bank.forEach(b => log('    ST setoran tunai ' + b.nama + ': ' + b.frek + 'x Rp ' + rp(b.total) + ' (' + r.st.bulan.map((m, k) => m + ' ' + rp(b.setoran[k] || 0)).join(', ') + ')'));
     r.peringatan.forEach(w => log('    ' + w, 'e'));
     await save(name, new Blob([r.data], {type: XT}));
     $('msg').textContent = 'Tersimpan: ' + name; log('Template terisi disimpan: ' + name + '. Rumus dihitung ulang saat dibuka di Excel.', 'o');

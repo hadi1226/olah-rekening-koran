@@ -11,6 +11,8 @@
  *   PENGENDAPAN (baris 17-48): tanggal + saldo akhir hari itu; baris pertama tgl awal periode,
  *     baris terakhir hari sesudah akhir periode (tanpa saldo) supaya jumlah hari pas.
  *   MUTASI (baris 57-380): daftar nominal debet dan kredit, HANYA transaksi yang tidak dinetting.
+ * Sheet ST (setoran tunai, 3 rekening pertama): bulan, mutasi kredit (rumus ke sheet Bank N) dan
+ *   total setoran tunai per bulan; B1 = nama debitur (pemilik rekening pertama).
  */
 (function (root) {
   'use strict';
@@ -62,10 +64,12 @@
       var e = edits[addr], p = splitAddr(addr), row = byNum[p.row];
       if (!row) { row = { num: p.row, attrs: ' r="' + p.row + '"', cells: [], dirty: true }; rows.push(row); byNum[p.row] = row; }
       var cell = row.cells.find(function (x) { return x.ref === addr; });
-      if (cell && /<f[\s>]/.test(cell.body)) { skipped.push(addr); return; } // jangan timpa rumus template
+      // Rumus template tidak ditimpa, kecuali edit yang memang mengganti rumus ({f}) dan bukan induk rumus bersama.
+      if (cell && /<f[\s>]/.test(cell.body) && !(e && (e.f != null || e.force) && !/<f[^>]*\bref="/.test(cell.body))) { skipped.push(addr); return; }
       var sm = cell && /\bs="(\d+)"/.exec(cell.attrs), s = styleFor && styleFor[addr] != null ? styleFor[addr] : sm ? sm[1] : null;
       var sa = s != null ? ' s="' + s + '"' : '', x;
       if (e == null) x = '<c r="' + addr + '"' + sa + '/>';
+      else if (e.f != null) x = '<c r="' + addr + '"' + sa + '><f>' + esc(e.f) + '</f></c>';
       else if (e.n != null) x = '<c r="' + addr + '"' + sa + '><v>' + e.n + '</v></c>';
       else x = '<c r="' + addr + '"' + sa + ' t="inlineStr"><is><t xml:space="preserve">' + esc(e.s) + '</t></is></c>';
       if (cell) { cell.raw = x; } else row.cells.push({ ref: addr, raw: x });
@@ -106,11 +110,60 @@
     };
   }
 
+  /* ---------- setoran tunai ---------- */
+  // Kredit yang counterparty-nya "SETOR TUNAI..." (BNI: SETOR TUNAI di teller, CIMB: CASH DEPOSIT).
+  // Pemindahan/transfer yang kebetulan memuat kata "setor tunai" di keterangan tidak termasuk.
+  function isCashDeposit(t) { return t.credit > 0 && /^SETOR TUNAI\b/.test(t.cp || ''); }
+  function monthsOf(res) { return res.periods.slice(-BLOCKS.length); } // bulan yang masuk ke sheet Bank (maks. 6 terakhir)
+
+  /* ---------- sheet ST (setoran tunai): 3 baris bank x 6 kolom bulan ---------- */
+  // B5:G5 nama bulan; baris 6-8 = rata-rata mutasi kredit (rumus ke sheet Bank N, kredit setelah netting);
+  // baris 13-15 = setoran tunai per bulan (tanpa yang dinetting). Rumus total/rata-rata/rasio template tetap.
+  var ST_COLS = ['B', 'C', 'D', 'E', 'F', 'G'], ST_ROWS = 3;
+  function planST(list, warn) {
+    var edits = {}, cols = [], stat = { bulan: [], bank: [] };
+    var key = function (d) { return d.y * 12 + d.m; };
+    // Kolom bulan: urutan bulan rekening pertama; bulan rekening lain dipetakan ke kolom yang sama.
+    monthsOf(list[0]).forEach(function (p) { if (p.start) cols.push(p.start); });
+    list.slice(0, ST_ROWS).forEach(function (res) {
+      monthsOf(res).forEach(function (p) {
+        if (p.start && cols.length < ST_COLS.length && !cols.some(function (c) { return key(c) === key(p.start); })) cols.push(p.start);
+      });
+    });
+    cols.sort(function (a, b) { return key(a) - key(b); });
+    ST_COLS.forEach(function (c, k) { edits[c + '5'] = cols[k] ? { s: BULAN[cols[k].m - 1] } : { s: '' }; });
+    stat.bulan = cols.map(function (c) { return BULAN[c.m - 1] + ' ' + c.y; });
+    if (list.length > ST_ROWS) warn.push('Sheet ST hanya punya ' + ST_ROWS + ' baris bank; rekening ke-' + (ST_ROWS + 1) + ' dst. tidak masuk ke ST.');
+    edits.B1 = { s: list[0].meta.name || '' };
+    for (var i = 0; i < ST_ROWS; i++) {
+      var res = list[i], sheet = "'Bank " + (i + 1) + "'!", st = { nama: '', setoran: [], frek: 0, total: 0 };
+      // Baris tanpa rekening dikosongkan juga, termasuk rumus lama yang menunjuk file lain.
+      edits['A' + (6 + i)] = res ? { f: sheet + 'C1' } : { s: '', force: true };
+      var P = res ? monthsOf(res) : [];
+      ST_COLS.forEach(function (c, k) {
+        var mo = cols[k], bi = -1;
+        if (res && mo) P.forEach(function (p, j) { if (p.start && key(p.start) === key(mo)) bi = j; });
+        // Kredit bulan itu = sel H3..H8 di sheet Bank (blok ke-bi), sudah tanpa transaksi yang dinetting.
+        edits[c + (6 + i)] = bi >= 0 ? { f: sheet + 'H' + (3 + bi) } : { n: 0, force: true };
+        var cash = 0, n = 0;
+        if (bi >= 0) res.txns.forEach(function (t) { if (t.period === P[bi].idx && !t.net && isCashDeposit(t)) { cash += t.credit; n++; } });
+        cash = Math.round(cash * 100) / 100;
+        edits[c + (13 + i)] = { n: cash };
+        if (res) { st.setoran.push(cash); st.frek += n; st.total += cash; }
+      });
+      if (res) {
+        P.forEach(function (p) { if (p.start && !cols.some(function (c) { return key(c) === key(p.start); })) warn.push('ST: bulan ' + BULAN[p.start.m - 1] + ' ' + p.start.y + ' rekening ' + (res.meta.account || i + 1) + ' tidak ada di kolom ST (maks. 6 bulan).'); });
+        st.nama = (res.meta.bank || '') + ' ' + (res.meta.account || ''); st.total = Math.round(st.total * 100) / 100; stat.bank.push(st);
+      }
+    }
+    return { edits: edits, stat: stat };
+  }
+
   /* ---------- isi satu rekening ke satu sheet ---------- */
   function plan(res, warn) {
     var edits = {}, dates = [], P = res.periods.slice();
-    if (P.length > BLOCKS.length) { warn.push('Rekening ' + (res.meta.account || '') + ' punya ' + P.length + ' bulan; hanya 6 bulan terakhir yang dimasukkan.'); P = P.slice(-BLOCKS.length); }
-    var stat = { bulan: [], pengendapan: 0, debet: 0, kredit: 0, nDebet: 0, nKredit: 0, dibuang: 0 };
+    if (P.length > BLOCKS.length) { warn.push('Rekening ' + (res.meta.account || '') + ' punya ' + P.length + ' bulan; hanya 6 bulan terakhir yang dimasukkan.'); P = monthsOf(res); }
+    var stat = { bulan: [], pengendapan: 0, debet: 0, kredit: 0, nDebet: 0, nKredit: 0, dibuang: 0, tunai: 0, nTunai: 0 };
     var M = res.meta;
     edits.C1 = { s: M.bank || '' }; edits.C2 = { s: M.account || '' }; edits.C3 = { s: M.name || '' }; edits.C4 = { s: M.product || '' };
     var cur = CURRENCY[(M.currency || 'IDR').toUpperCase()];
@@ -145,6 +198,7 @@
           if (t.net) { stat.dibuang++; return; }
           if (t.debit > 0) deb.push(t.debit);
           if (t.credit > 0) kre.push(t.credit);
+          if (isCashDeposit(t)) { stat.nTunai++; stat.tunai += t.credit; }
         });
         if (pen.length > PEN_ROWS) { warn.push('Bulan ' + (k + 1) + ': ' + pen.length + ' tanggal saldo, template hanya ' + PEN_ROWS + ' baris; sisanya tidak masuk.'); pen = pen.slice(0, PEN_ROWS); }
         [['debet', deb], ['kredit', kre]].forEach(function (x) {
@@ -165,7 +219,7 @@
         edits[bk.kre + rr] = kre[j] != null ? { n: kre[j] } : null;
       }
     });
-    stat.debet = Math.round(stat.debet * 100) / 100; stat.kredit = Math.round(stat.kredit * 100) / 100;
+    stat.debet = Math.round(stat.debet * 100) / 100; stat.kredit = Math.round(stat.kredit * 100) / 100; stat.tunai = Math.round(stat.tunai * 100) / 100;
     return { edits: edits, ctrl: ctrl, stat: stat };
   }
 
@@ -234,6 +288,16 @@
             });
           });
         });
+        var st = null;
+        if (sheets.ST && list.length) {
+          var pst = planST(list, warn);
+          st = pst.stat;
+          jobs.push(zip.file(sheets.ST).async('string').then(function (sx) {
+            var skipped = [];
+            zip.file(sheets.ST, patchSheet(sx, pst.edits, null, skipped));
+            if (skipped.length) warn.push('ST: sel berumus tidak ditimpa: ' + skipped.join(', '));
+          }));
+        }
         return Promise.all(jobs).then(function () {
           zip.file('xl/styles.xml', styler.xml());
           // Nilai rumus yang tersimpan sudah usang: minta Excel menghitung ulang semua saat file dibuka.
@@ -241,8 +305,17 @@
             : wb.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
           zip.file('xl/workbook.xml', wb2);
           laporan.sort(function (a, b) { return +a.sheet.slice(5) - +b.sheet.slice(5); });
+          // calcChain mencatat sel berumus; sel yang rumusnya diganti nilai membuat Excel menolak/memperbaiki
+          // file. Dibuang saja (opsional di format xlsx), Excel menyusunnya lagi saat menghitung ulang.
+          if (!zip.file('xl/calcChain.xml')) return null;
+          zip.remove('xl/calcChain.xml');
+          return Promise.all([zip.file('xl/_rels/workbook.xml.rels').async('string'), zip.file('[Content_Types].xml').async('string')]).then(function (t) {
+            zip.file('xl/_rels/workbook.xml.rels', t[0].replace(/<Relationship\b[^>]*calcChain[^>]*\/>/g, ''));
+            zip.file('[Content_Types].xml', t[1].replace(/<Override\b[^>]*calcChain[^>]*\/>/g, ''));
+          });
+        }).then(function () {
           return zip.generateAsync({ type: opts.type || 'uint8array', compression: 'DEFLATE' });
-        }).then(function (out) { return { data: out, laporan: laporan, peringatan: warn }; });
+        }).then(function (out) { return { data: out, laporan: laporan, st: st, peringatan: warn }; });
       });
     });
   }

@@ -20,6 +20,9 @@ identitas rekening, dropdown bulan/jumlah bulan/mata uang, PENGENDAPAN (saldo ak
 dan MUTASI (daftar debet/kredit, baris 57–380). Transaksi yang dinetting tidak dimasukkan; rumus template
 dihitung ulang saat file dibuka di Excel. File diedit di level XML (JSZip) supaya dropdown, proteksi sheet,
 gambar dan link eksternal tetap utuh. Maksimal 6 bulan per rekening dan 324 transaksi per sisi per bulan.
+Sheet ST (setoran tunai) diisi untuk 3 rekening pertama: nama debitur, bulan, mutasi kredit (rumus ke sheet Bank)
+dan total setoran tunai per bulan (transaksi `SETOR TUNAI` BNI / `CASH DEPOSIT` CIMB, tanpa yang dinetting).
+Omset (B2) tetap diisi analis. `calcChain.xml` dibuang supaya Excel menyusunnya ulang.
 
 - Web: proses PDF (bulk: urutan file = Bank 1, Bank 2, ...), ubah netting bila perlu, lalu tab Convert Result →
   **Isi template analisa…** dan pilih file template.

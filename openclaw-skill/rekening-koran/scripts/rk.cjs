@@ -239,7 +239,7 @@ async function isiTemplate(folders) {
   fs.writeFileSync(file, r.data);
   const kirim = salinKeluar(file, name);
   fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ kirim, dari: dipakai }) + '\n');
-  out({ ok: true, excel: file, kirim, laporan: r.laporan, peringatan: r.peringatan });
+  out({ ok: true, excel: file, kirim, laporan: r.laporan, setoranTunai: r.st, peringatan: r.peringatan });
 }
 
 const [cmd, a1, a2, ...rest] = process.argv.slice(2);
