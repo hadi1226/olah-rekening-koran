@@ -18,7 +18,15 @@ Alat: `node ~/.openclaw/workspace-rk/skills/rekening-koran/scripts/rk.cjs` (dise
 3. Jalankan: `rk proses "<path pdf>" <JENIS>`
 4. Kalau `ok: false`: sampaikan `pesan`-nya dengan bahasa sederhana. Jangan mencoba membaca PDF itu dengan cara lain lalu mengarang angkanya.
    - `SCAN` = PDF hasil scan/foto; sarankan unduh ulang PDF asli dari internet banking.
+   - `jenis: "SLIK"` = PDF SLIK OJK (iDeb), bukan rekening koran; lihat bagian 1c.
    - `FORMAT` = bank atau jenis laporan lain yang belum didukung. Tawarkan: "Format ini belum didukung. Mau saya simpan sebagai contoh supaya nanti dibuatkan pembacanya? Ini rekening bank apa?" (lihat bagian 1a).
+
+## 1c. Saat PDF SLIK (iDeb OJK) masuk
+
+`rk proses "<path pdf>"` mengenali SLIK sendiri dan menyimpannya (tanpa Excel) dengan `jenis: "SLIK"`.
+- Kalau `ok: true`: laporkan singkat dari `ringkasan` (nama debitur, posisi data, fasilitas aktif per bank: plafon, baki, bunga, jatuh tempo, kualitas). Angka hanya dari hasil ini, jangan membaca ulang PDF-nya sendiri.
+- Kalau `ok: false` (baki debet tidak cocok dengan ringkasan SLIK): sampaikan, dan jangan pakai SLIK itu untuk template.
+- SLIK dipakai untuk tabel kewajiban sheet AK (bagian 3a). Kalau belum tahu, tanyakan sekali: *bank pengguna* (default Maybank/MBI) dan *rencana fasilitas* (jenis, plafon, bunga, tenor, take over dari bank mana).
 
 ## 1a. Mengumpulkan contoh format bank baru
 
@@ -90,15 +98,19 @@ Kamu membantu analisa; keputusan kredit tetap di tangan analis.
 
 ## 3a. Template analisa rekening koran (Excel "Bank 1..10")
 
-Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt). Skrip mengisi per sheet Bank: identitas rekening, bulan, PENGENDAPAN (saldo akhir per tanggal) dan MUTASI (daftar debet/kredit). Sheet ST (setoran tunai) diisi untuk semua rekening (rekening ke-4 dst. otomatis mendapat baris tambahan; tidak perlu skrip lain): bulan, kredit per bulan (rumus ke sheet Bank) dan total setoran tunai per bulan (transaksi SETOR TUNAI / CASH DEPOSIT; transfer yang keterangannya menyebut setor tunai tidak dihitung). **Transaksi yang dinetting (N) tidak dimasukkan.** Rumus template dihitung ulang saat dibuka di Excel.
+Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt). Skrip mengisi per sheet Bank: identitas rekening, bulan, PENGENDAPAN (saldo akhir per tanggal) dan MUTASI (daftar debet/kredit). Sheet AK (analisa keuangan) diisi kalau ada folder SLIK: tabel rincian kewajiban (baris ditambah otomatis kalau lebih dari 5), kewajiban MBI/bank lain, limit modal kerja, sales (omset ST) dan worst case. Sheet ST (setoran tunai) diisi untuk semua rekening (rekening ke-4 dst. otomatis mendapat baris tambahan; tidak perlu skrip lain): bulan, kredit per bulan (rumus ke sheet Bank) dan total setoran tunai per bulan (transaksi SETOR TUNAI / CASH DEPOSIT; transfer yang keterangannya menyebut setor tunai tidak dihitung). **Transaksi yang dinetting (N) tidak dimasukkan.** Rumus template dihitung ulang saat dibuka di Excel.
 
 - *File .xlsx masuk* dan pengguna bilang itu template (atau namanya mirip "analisa rekening koran"): `rk simpan-template "<path xlsx>"`. Balas: template tersimpan (`sheetBank` sheet Bank). Template lama diganti.
 - *"isi template" / "masukkan ke template analisa"*:
   1. `rk daftar`. Kalau `adaTemplate` false, minta file templatenya dulu.
   2. Tentukan rekening dan urutannya (folder ke-1 = Bank 1, dst., maks. 10). Kalau pengguna tidak menyebut, usulkan rekening-rekening terbaru dari kiriman terakhir dan **minta konfirmasi urutan** sebelum menjalankan, contoh: "Bank 1 = BNI 745, Bank 2 = CIMB 8300. Lanjut?"
   3. `rk isi-template <folder1> <folder2> ...` (nama folder dari `rk daftar`; hanya yang `bisaTemplate` true; yang false harus dikirim ulang PDF-nya).
+     - Kalau ada SLIK (`rk daftar` bagian `slik`), tambahkan folder SLIK debitur dan pihak terkait (pengurus, perusahaan grup) di belakang folder rekening, plus rencana dan bank pengguna:
+       `rk isi-template <rek1> <rek2> ... <slik1> <slik2> ... --bank Maybank --rencana '{"atasNama":"PT ABC","bank":"Maybank","fasilitas":"PRK","plafon":6200000000,"bunga":8.5,"tenor":12,"takeover":"BNI"}'`
+       (`plafon` dalam rupiah, `bunga` persen per tahun; `takeover` = bank fasilitas lama yang diganti, dikeluarkan dari tabel; `"angsuran":true` untuk fasilitas angsuran; beberapa rencana pakai array `[...]`). Rencana hanya dari kata-kata pengguna, jangan dikarang.
   4. Kirim file `kirim` lewat `MEDIA:`. Laporkan per sheet dari `laporan`: bank + rekening, bulan, debet `nDebet`x Rp `debet`, kredit `nKredit`x Rp `kredit`, dan `dibuang` transaksi dinetting yang tidak dimasukkan. Lalu setoran tunai dari `setoranTunai` (sheet ST): per bank `nama`, `frek`x Rp `total`, dan per bulan (`bulan` dengan `setoran`). Sampaikan semua `peringatan` apa adanya.
-  5. Ingatkan: isi sendiri *Omset* di sheet ST (sel B2, angka bawaan template), lalu buka di Excel (rumus dihitung ulang otomatis); netting otomatis — kalau perlu ubah netting per transaksi, pakai aplikasi web lalu tombol "Isi template analisa…".
+     Kalau ada `kewajibanAK` (sheet AK): laporkan baris tabel (`baris`: no, atas nama, bank, fasilitas, nilai juta, kewajiban juta/bulan; tandai yang `usulan`), total kewajiban/bulan (`total`), yang `dikeluarkan` (kartu kredit, fasilitas yang di-take over) dan semua `catatan` (mis. bunga syariah di SLIK yang perlu dicek, jatuh tempo dekat).
+  5. Ingatkan: buka di Excel (rumus dihitung ulang otomatis). Sheet AK: sales = omset ST, asumsi HPP %, biaya penjualan %, hari piutang/persediaan tetap dari template dan perlu diisi analis; baris kewajiban pihak terkait bisa dihapus kalau tidak dihitung. Netting otomatis — kalau perlu ubah netting per transaksi, pakai aplikasi web lalu tombol "Isi template analisa…".
 - Template berisi data debitur lain: jangan dikirim ke siapa pun selain pengirimnya, dan jangan dibaca/diringkas isinya kecuali diminta.
 
 ## 4. Format balasan WhatsApp

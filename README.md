@@ -20,6 +20,12 @@ identitas rekening, dropdown bulan/jumlah bulan/mata uang, PENGENDAPAN (saldo ak
 dan MUTASI (daftar debet/kredit, baris 57–380). Transaksi yang dinetting tidak dimasukkan; rumus template
 dihitung ulang saat file dibuka di Excel. File diedit di level XML (JSZip) supaya dropdown, proteksi sheet,
 gambar dan link eksternal tetap utuh. Maksimal 6 bulan per rekening dan 324 transaksi per sisi per bulan.
+Sheet AK diisi dari SLIK OJK (iDeb, PDF digital; `src/slik.js`) kalau ada: tabel rincian kewajiban per fasilitas aktif
+(revolving: bunga dari plafon; angsuran: anuitas sisa tenor dari baki debet), fasilitas yang di-take over diganti rencana,
+lalu kewajiban MBI/bank lain (D7:D12), limit modal kerja (D17:D18), sales (omset ST!B2) dan worst case dihubungkan
+dengan rumus. SLIK dicek: jumlah baki debet semua fasilitas harus sama dengan Ringkasan Fasilitas di halaman 1.
+Kartu kredit tidak dimasukkan (dilaporkan terpisah). Saat ini lewat bot (`rk.cjs proses` lalu `isi-template ... --rencana`).
+
 Sheet ST (setoran tunai) diisi untuk semua rekening (template punya 3 baris bank; untuk rekening ke-4 dst. baris
 ditambah di blok mutasi dan blok setoran, rumus total/rasio ikut bergeser): nama debitur, bulan, mutasi kredit (rumus ke sheet Bank)
 dan total setoran tunai per bulan (transaksi `SETOR TUNAI` BNI / `CASH DEPOSIT` CIMB, tanpa yang dinetting).

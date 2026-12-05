@@ -9,7 +9,9 @@
  *   node rk.cjs contoh <pdf> <bank> [keterangan]        simpan PDF format belum didukung sebagai contoh
  *   node rk.cjs daftar-contoh                           jumlah contoh per bank
  *   node rk.cjs simpan-template <file.xlsx>             simpan template "analisa rekening koran" (sheet Bank 1..10)
- *   node rk.cjs isi-template <folder> [folder ...]      isi template: folder ke-1 = Bank 1, dst. (hanya transaksi tanpa netting)
+ *   node rk.cjs isi-template <folder> [folder ...] [--rencana '<json>'] [--bank <bank sendiri>]
+ *                                                       isi template: folder rekening ke-1 = Bank 1, dst. (hanya transaksi tanpa
+ *                                                       netting); folder SLIK (hasil "proses" PDF SLIK) mengisi tabel kewajiban AK
  *   node rk.cjs daftar-pembaca                          pembaca bank tambahan dan statusnya
  *   node rk.cjs uji-pembaca <file.js> <bank>            uji pembaca tambahan ke semua PDF contoh bank itu
  *   node rk.cjs aktifkan-pembaca <file.js> <bank>       uji lalu aktifkan kalau lolos di semua contoh
@@ -24,7 +26,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { processPdf, pdfInfo, resultTypeFrom, statementText, muatPembaca, ujiPembaca, aktifkanPembaca } = require('../lib/rk-node.js');
+const { bacaSlik, RKS, processPdf, pdfInfo, resultTypeFrom, statementText, muatPembaca, ujiPembaca, aktifkanPembaca } = require('../lib/rk-node.js');
 
 // Default: <workspace>/data/rekening-koran, workspace = 3 tingkat di atas file ini (skills/rekening-koran/scripts).
 const DATA_DIR = process.env.RK_DATA_DIR || path.join(__dirname, '..', '..', '..', 'data', 'rekening-koran');
@@ -92,6 +94,12 @@ async function proses(pdfPath, typeArg) {
     r = await processPdf(fs.readFileSync(pdfPath), name, rt);
   } catch (e) {
     let kind = e && (e.message === 'FORMAT' ? 'FORMAT' : e.name);
+    // Bukan rekening koran: mungkin SLIK OJK (untuk tabel kewajiban sheet AK).
+    if (kind === 'FORMAT') {
+      let sl = null;
+      try { sl = await bacaSlik(fs.readFileSync(pdfPath)); } catch { /* bukan SLIK */ }
+      if (sl) return simpanSlik(pdfPath, name, sl);
+    }
     // Bedakan PDF bank/format lain (bisa dijadikan contoh) dari PDF hasil scan (tidak bisa dibaca sama sekali).
     if (kind === 'FORMAT') {
       try { if (!(await pdfInfo(fs.readFileSync(pdfPath))).adaTeks) kind = 'SCAN'; } catch { /* tetap FORMAT */ }
@@ -122,6 +130,28 @@ async function proses(pdfPath, typeArg) {
   let dibersihkan = 0;
   try { dibersihkan = bersihkanLama(RETENSI_HARI); } catch { /* abaikan */ }
   out({ ok: true, cekCocok: r.ok, folder: dir, excel, kirim, data, transaksi: r.res.txns.length, ringkasan: r.summary, dibersihkan, retensiHari: RETENSI_HARI });
+}
+
+function folderBaru(name) {
+  const d = new Date();
+  const dir = path.join(DATA_DIR, `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}-${slug(name)}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const gi = path.join(DATA_DIR, '.gitignore');
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Data rekening nasabah: jangan di-commit\n*\n');
+  return dir;
+}
+
+// SLIK disimpan seperti rekening (ikut retensi dan "hapus"), tanpa Excel: dipakai "isi-template" untuk sheet AK.
+function simpanSlik(pdfPath, name, sl) {
+  const dir = folderBaru('slik-' + name);
+  fs.writeFileSync(path.join(dir, 'slik.json'), JSON.stringify(sl.slik));
+  fs.writeFileSync(path.join(dir, 'ringkasan.txt'), sl.ringkasan + '\n');
+  fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ pdf: path.resolve(pdfPath) }) + '\n');
+  let dibersihkan = 0;
+  try { dibersihkan = bersihkanLama(RETENSI_HARI); } catch { /* abaikan */ }
+  const s = sl.slik;
+  out({ ok: s.cek.cocok, jenis: 'SLIK', folder: dir, debitur: s.debitur, posisi: s.posisi, fasilitasAktif: s.fasilitas.filter(f => f.aktif).length,
+    cek: s.cek, ringkasan: sl.ringkasan, pesan: s.cek.cocok ? 'SLIK terbaca; pakai folder ini di isi-template untuk tabel kewajiban sheet AK.' : 'Jumlah baki debet tidak cocok dengan ringkasan SLIK; jangan dipakai sebelum dicek.', dibersihkan });
 }
 
 // Contoh PDF format bank yang belum didukung, untuk dibuatkan parser nanti. Tidak ikut retensi otomatis.
@@ -170,13 +200,13 @@ function bersihkan(arg) {
 
 function daftar() {
   const all = folderData().sort().reverse(), isTpl = d => /-template-analisa$/.test(d);
-  const rekening = all.filter(d => !isTpl(d)).map(dir => {
-    const ring = path.join(dir, 'ringkasan.txt');
-    return { folder: dir, data: path.join(dir, 'data.txt'), bisaTemplate: fs.existsSync(path.join(dir, 'res.json')), ringkasan: fs.existsSync(ring) ? fs.readFileSync(ring, 'utf8').trim() : '' };
-  });
+  const isSlik = d => fs.existsSync(path.join(d, 'slik.json'));
+  const ring = dir => { const f = path.join(dir, 'ringkasan.txt'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : ''; };
+  const rekening = all.filter(d => !isTpl(d) && !isSlik(d)).map(dir => ({ folder: dir, data: path.join(dir, 'data.txt'), bisaTemplate: fs.existsSync(path.join(dir, 'res.json')), ringkasan: ring(dir) }));
+  const slik = all.filter(isSlik).map(dir => ({ folder: dir, ringkasan: ring(dir) }));
   // Hasil "isi-template" sebelumnya (berisi data beberapa rekening; ikut retensi dan "hapus").
   const templateTerisi = all.filter(isTpl);
-  out({ ok: true, rekening, templateTerisi, adaTemplate: fs.existsSync(TEMPLATE()) });
+  out({ ok: true, rekening, slik, templateTerisi, adaTemplate: fs.existsSync(TEMPLATE()) });
 }
 
 function hapus(target) {
@@ -218,20 +248,47 @@ async function simpanTemplate(xlsx) {
   out({ ok: true, template: TEMPLATE(), sheetBank: bank.length, namaAsli: path.basename(xlsx) });
 }
 
-async function isiTemplate(folders) {
+// Rencana fasilitas (JSON satu objek atau array): { atasNama, bank, fasilitas, plafon (Rp), bunga (%), tenor (bulan), angsuran, takeover }
+function bacaRencana(teks) {
+  if (!teks) return [];
+  let r;
+  try { r = JSON.parse(teks); } catch { throw new Error('RENCANA'); }
+  r = Array.isArray(r) ? r : [r];
+  r.forEach(x => { if (!x || !(Number(x.plafon) > 0)) throw new Error('RENCANA'); x.plafon = Number(x.plafon); if (x.bunga != null) x.bunga = Number(x.bunga); if (x.tenor != null) x.tenor = Number(x.tenor); });
+  return r;
+}
+
+async function isiTemplate(args) {
+  const folders = [], opt = {};
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--rencana' || args[i] === '--bank') opt[args[i].slice(2)] = args[++i];
+    else folders.push(args[i]);
+  }
+  let rencana;
+  try { rencana = bacaRencana(opt.rencana); }
+  catch { return out({ ok: false, error: 'RENCANA', pesan: 'Format --rencana salah. Contoh: {"atasNama":"PT ABC","bank":"Maybank","fasilitas":"PRK","plafon":6200000000,"bunga":8.5,"tenor":12,"takeover":"BNI"}' }); }
   if (!fs.existsSync(TEMPLATE())) return out({ ok: false, error: 'BELUM_ADA_TEMPLATE', pesan: 'Template belum disimpan. Kirim file template analisa (.xlsx) dulu.' });
   if (!folders.length) return out({ ok: false, error: 'FOLDER_KOSONG', pesan: 'Sebutkan folder rekening (lihat "daftar"); urutan = Bank 1, Bank 2, ...' });
-  const root = path.resolve(DATA_DIR), list = [], dipakai = [];
+  const root = path.resolve(DATA_DIR), list = [], dipakai = [], sliks = [];
   for (const f of folders) {
     const d = path.resolve(f.includes('/') ? f : path.join(root, f));
     if (path.dirname(d) !== root || !fs.existsSync(d)) return out({ ok: false, error: 'FOLDER', pesan: 'Folder rekening tidak ditemukan: ' + f });
+    const sj = path.join(d, 'slik.json');
+    if (fs.existsSync(sj)) {
+      const s = JSON.parse(fs.readFileSync(sj, 'utf8'));
+      if (!s.cek || !s.cek.cocok) return out({ ok: false, error: 'SLIK_TIDAK_COCOK', pesan: 'SLIK ' + path.basename(d) + ' tidak lolos cek ringkasan; tidak dipakai.' });
+      sliks.push(s); dipakai.push(path.basename(d)); continue;
+    }
     const rj = path.join(d, 'res.json');
     if (!fs.existsSync(rj)) return out({ ok: false, error: 'PROSES_ULANG', pesan: 'Rekening ' + path.basename(d) + ' diproses sebelum fitur template ada; kirim ulang PDF-nya.' });
     list.push(JSON.parse(fs.readFileSync(rj, 'utf8'))); dipakai.push(path.basename(d));
   }
   const RKT = require('../lib/template-fill.js');
   let r;
-  try { r = await RKT.fill(require('jszip'), fs.readFileSync(TEMPLATE()), list, { type: 'nodebuffer' }); }
+  if (!list.length) return out({ ok: false, error: 'FOLDER_KOSONG', pesan: 'Sebutkan minimal satu folder rekening koran (SLIK saja tidak cukup).' });
+  if (rencana.length && !sliks.length) return out({ ok: false, error: 'TANPA_SLIK', pesan: 'Rencana fasilitas butuh folder SLIK (tabel kewajiban AK).' });
+  const kewajiban = sliks.length ? RKS.kewajiban(sliks, { bankSendiri: opt.bank, rencana }) : null;
+  try { r = await RKT.fill(require('jszip'), fs.readFileSync(TEMPLATE()), list, { type: 'nodebuffer', kewajiban }); }
   catch (e) {
     const m = String(e && e.message || e);
     if (m === 'TEMPLATE') return out({ ok: false, error: 'TEMPLATE', pesan: 'Template tersimpan rusak atau bukan template analisa; kirim ulang templatenya.' });
@@ -246,7 +303,7 @@ async function isiTemplate(folders) {
   fs.writeFileSync(file, r.data);
   const kirim = salinKeluar(file, name);
   fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ kirim, dari: dipakai }) + '\n');
-  out({ ok: true, excel: file, kirim, laporan: r.laporan, setoranTunai: r.st, peringatan: r.peringatan });
+  out({ ok: true, excel: file, kirim, laporan: r.laporan, setoranTunai: r.st, kewajibanAK: r.ak, peringatan: r.peringatan });
 }
 
 function slugBank(bank) { return String(bank || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30); }

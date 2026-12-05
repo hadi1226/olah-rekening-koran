@@ -12,6 +12,7 @@ const pdfjsLib = (() => {
 })();
 const ExcelJS = require('exceljs');
 const RK = require('./core.js');
+const RKS = require('./slik.js');
 
 const RESULT_TYPES = ['ALL', 'SME', 'BB', 'CONVERT'];
 const p2 = n => String(n).padStart(2, '0');
@@ -171,4 +172,27 @@ async function aktifkanPembaca(dir, file, pdfs) {
   return Object.assign(u, { aktif: !!aktif[rel] });
 }
 
-module.exports = { processPdf, pdfInfo, resultTypeFrom, statementText, RESULT_TYPES, muatPembaca, ujiPembaca, aktifkanPembaca };
+/**
+ * Baca PDF SLIK (iDeb OJK). Hasil null kalau PDF bukan SLIK.
+ * @returns {Promise<null|{slik: object, ringkasan: string}>}
+ */
+async function bacaSlik(buffer) {
+  const pages = await RK.extractPages(pdfjsLib, new Uint8Array(buffer));
+  if (!RKS.isSlik(pages)) return null;
+  const s = RKS.parse(pages);
+  const rp = v => 'Rp ' + n0(v);
+  const aktif = s.fasilitas.filter(f => f.aktif);
+  const lines = [
+    `SLIK ${s.debitur.nama} (${s.debitur.jenis}${s.debitur.identitas ? ', ' + s.debitur.identitas : ''})`,
+    `Laporan ${s.laporan}, posisi data ${s.posisi ? RK_BULAN[s.posisi.m - 1] + ' ' + s.posisi.y : '-'}`,
+    `Fasilitas kredit: ${s.fasilitas.length} (aktif ${aktif.length}), total baki debet ${rp(s.cek.bakiFasilitas)}` +
+      (s.cek.cocok ? ' (cocok dengan ringkasan SLIK)' : ` (TIDAK cocok dengan ringkasan SLIK ${rp(s.cek.bakiRingkasan)})`)
+  ];
+  aktif.forEach(f => lines.push(`- ${f.bank} | ${f.kartu ? 'Kartu Kredit' : f.penggunaan || f.jenisKredit} | plafon ${rp(f.plafon)} | baki ${rp(f.baki)} | ${f.bunga != null ? f.bunga + '%' : '-'}` +
+    ` | jatuh tempo ${f.jatuhTempo ? p2(f.jatuhTempo.d) + '/' + p2(f.jatuhTempo.m) + '/' + f.jatuhTempo.y : '-'} | ${f.kualitas}`));
+  s.peringatan.forEach(w => lines.push('Catatan: ' + w));
+  return { slik: s, ringkasan: lines.join('\n') };
+}
+const RK_BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+module.exports = { bacaSlik, RKS, processPdf, pdfInfo, resultTypeFrom, statementText, RESULT_TYPES, muatPembaca, ujiPembaca, aktifkanPembaca };
