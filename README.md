@@ -5,7 +5,7 @@ Data_Ori, Data_SME (+ sheet per bulan), Data_BB, SRH, netting otomatis dan rekap
 Semua proses berjalan di browser; PDF tidak di-upload ke server mana pun.
 
 ## Struktur
-- `src/core.js`: pembaca PDF (BNI Transaction Inquiry, CIMB Niaga Account Statement; `RK.parse` memilih otomatis), aturan counterparty, netting, negative info, dan pembuat Excel (ExcelJS).
+- `src/core.js`: pembaca PDF (BNI Transaction Inquiry, CIMB Niaga Account Statement, Bank Index Mutasi Rekening; `RK.parse` memilih otomatis), aturan counterparty, netting, negative info, dan pembuat Excel (ExcelJS).
 - `src/template.html`: tampilan (tab ePDF, Convert Result, PDF Template).
 - `build.py`: menggabungkan core.js ke template.html menjadi `index.html`.
 - `test/run-test.js`: uji di Node terhadap satu PDF, hasilnya Excel untuk ALL/SME/BB/CONVERT.
@@ -47,6 +47,12 @@ PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen men
 - Contoh format bank lain: kirim PDF-nya ke bot, setujui "simpan sebagai contoh" dan sebut banknya.
   Tersimpan di `~/.openclaw/workspace-rk/data/contoh-format/<bank>/` (PDF + info `.json`, diblok `.gitignore`,
   tidak ikut retensi). Dari situ parser baru dibuat di `src/core.js` (lihat "Menambah format bank lain").
+- Pembaca tambahan lewat chat (hanya nomor pemilik): agen menulis `<bank>.js` di
+  `~/.openclaw/workspace-rk/data/pembaca-bank/` (di luar folder skill yang tetap read-only), menguji dengan
+  `rk.cjs uji-pembaca <js> <bank>`, lalu `rk.cjs aktifkan-pembaca <js> <bank>`. Pembaca baru dipakai hanya kalau
+  saldo berjalan dan total per bulan cocok di semua PDF contoh bank itu; `aktif.json` menyimpan sha256 file saat
+  lolos, jadi file yang diubah sesudahnya tidak dipakai sampai diuji ulang. Pembaca tambahan hanya dicoba untuk
+  PDF yang tidak dikenali pembaca bawaan. Yang sudah bagus sebaiknya dipindah ke `src/core.js`.
 
 ## Bot WhatsApp mandiri (alternatif, tidak dipakai bila ada OpenClaw)
 Kirim PDF ke nomor bot, bot membalas file Excel (logika sama dengan web, lewat `bot/process.cjs`).

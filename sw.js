@@ -1,7 +1,7 @@
 // Service worker Olah Rekening Koran: simpan aplikasi agar bisa dipakai offline,
 // dan terima PDF yang dibagikan dari aplikasi lain (menu Bagikan di Android).
 // Naikkan VERSION setiap kali file di PRECACHE berubah, supaya cache lama diganti.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const CACHE = 'olah-rk-' + VERSION;
 // PDF yang dibagikan disimpan sebentar di sini (hanya di perangkat), lalu dihapus halaman setelah dibaca.
 const SHARE_CACHE = 'olah-share';

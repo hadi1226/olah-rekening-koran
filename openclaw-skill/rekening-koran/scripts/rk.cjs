@@ -10,6 +10,10 @@
  *   node rk.cjs daftar-contoh                           jumlah contoh per bank
  *   node rk.cjs simpan-template <file.xlsx>             simpan template "analisa rekening koran" (sheet Bank 1..10)
  *   node rk.cjs isi-template <folder> [folder ...]      isi template: folder ke-1 = Bank 1, dst. (hanya transaksi tanpa netting)
+ *   node rk.cjs daftar-pembaca                          pembaca bank tambahan dan statusnya
+ *   node rk.cjs uji-pembaca <file.js> <bank>            uji pembaca tambahan ke semua PDF contoh bank itu
+ *   node rk.cjs aktifkan-pembaca <file.js> <bank>       uji lalu aktifkan kalau lolos di semua contoh
+ *   node rk.cjs nonaktifkan-pembaca <file.js>           berhenti memakai pembaca tambahan
  *
  * Hasil disimpan di $RK_DATA_DIR (default <workspace agen>/data/rekening-koran).
  * Data lebih tua dari $RK_RETENSI_HARI hari (default 30; 0 = mati) dihapus otomatis setiap kali
@@ -20,12 +24,15 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { processPdf, pdfInfo, resultTypeFrom, statementText } = require('../lib/rk-node.js');
+const { processPdf, pdfInfo, resultTypeFrom, statementText, muatPembaca, ujiPembaca, aktifkanPembaca } = require('../lib/rk-node.js');
 
 // Default: <workspace>/data/rekening-koran, workspace = 3 tingkat di atas file ini (skills/rekening-koran/scripts).
 const DATA_DIR = process.env.RK_DATA_DIR || path.join(__dirname, '..', '..', '..', 'data', 'rekening-koran');
 const MEDIA_DIR = path.resolve(process.env.RK_MEDIA_DIR || path.join(os.homedir(), '.openclaw', 'media'));
 const RETENSI_HARI = Number(process.env.RK_RETENSI_HARI ?? 30);
+// Pembaca bank tambahan buatan agen (di luar folder skill). Hanya yang lolos cek saldo yang dimuat.
+const PEMBACA_DIR = path.resolve(process.env.RK_PEMBACA_DIR || path.join(DATA_DIR, '..', 'pembaca-bank'));
+const PEMBACA = muatPembaca(PEMBACA_DIR);
 const out = o => { process.stdout.write(JSON.stringify(o) + '\n'); };
 const p2 = n => String(n).padStart(2, '0');
 const DAY = 24 * 60 * 60 * 1000;
@@ -89,7 +96,7 @@ async function proses(pdfPath, typeArg) {
     if (kind === 'FORMAT') {
       try { if (!(await pdfInfo(fs.readFileSync(pdfPath))).adaTeks) kind = 'SCAN'; } catch { /* tetap FORMAT */ }
     }
-    const pesan = kind === 'FORMAT' ? 'Format belum didukung: bukan rekening koran BNI Transaction Inquiry atau CIMB Niaga Account Statement. Bisa disimpan sebagai contoh format bank baru.'
+    const pesan = kind === 'FORMAT' ? 'Format belum didukung: bukan rekening koran BNI Transaction Inquiry, CIMB Niaga Account Statement, Bank Index Mutasi Rekening, atau bank dari pembaca tambahan yang aktif. Bisa disimpan sebagai contoh format bank baru.'
       : kind === 'SCAN' ? 'PDF ini hasil scan/foto (tidak ada teks), jadi tidak bisa dibaca. Unduh ulang PDF asli dari internet banking.'
       : kind === 'PasswordException' ? 'PDF dikunci kata sandi. Minta pengirim membuka kuncinya dulu.'
       : kind === 'InvalidPDFException' ? 'File PDF rusak atau tidak lengkap.'
@@ -242,6 +249,28 @@ async function isiTemplate(folders) {
   out({ ok: true, excel: file, kirim, laporan: r.laporan, setoranTunai: r.st, peringatan: r.peringatan });
 }
 
+function slugBank(bank) { return String(bank || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30); }
+function pdfContoh(bank) {
+  const dir = path.join(contohDir(), slugBank(bank));
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith('.pdf')).sort().map(f => path.join(dir, f)) : [];
+}
+async function ujiAtauAktifkan(file, bank, aktifkan) {
+  if (!file || !fs.existsSync(file)) return out({ ok: false, error: 'FILE_TIDAK_ADA', pesan: 'File pembaca tidak ditemukan: ' + file });
+  const pdfs = pdfContoh(bank);
+  if (!pdfs.length) return out({ ok: false, error: 'TANPA_CONTOH', pesan: 'Belum ada PDF contoh untuk bank "' + slugBank(bank) + '". Simpan contoh dulu (rk contoh).' });
+  fs.mkdirSync(PEMBACA_DIR, { recursive: true });
+  const r = aktifkan ? await aktifkanPembaca(PEMBACA_DIR, file, pdfs) : await ujiPembaca(file, pdfs);
+  out(Object.assign({ ok: true, folder: PEMBACA_DIR }, r));
+}
+function nonaktifkan(file) {
+  const f = path.join(PEMBACA_DIR, 'aktif.json');
+  let a = {}; try { a = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { /* kosong */ }
+  const rel = path.relative(PEMBACA_DIR, path.resolve(PEMBACA_DIR, file || ''));
+  const ada = !!a[rel]; delete a[rel];
+  if (ada) fs.writeFileSync(f, JSON.stringify(a, null, 1) + '\n');
+  out({ ok: true, dinonaktifkan: ada, file: rel });
+}
+
 const [cmd, a1, a2, ...rest] = process.argv.slice(2);
 (async () => {
   if (cmd === 'proses') await proses(a1, a2);
@@ -252,5 +281,9 @@ const [cmd, a1, a2, ...rest] = process.argv.slice(2);
   else if (cmd === 'daftar-contoh') daftarContoh();
   else if (cmd === 'simpan-template') await simpanTemplate(a1);
   else if (cmd === 'isi-template') await isiTemplate([a1, a2, ...rest].filter(Boolean));
-  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh | simpan-template <xlsx> | isi-template <folder...>' });
+  else if (cmd === 'daftar-pembaca') out({ ok: true, folder: PEMBACA_DIR, pembaca: PEMBACA, bawaan: ['BNI Transaction Inquiry', 'CIMB Niaga Account Statement', 'Bank Index Mutasi Rekening'] });
+  else if (cmd === 'uji-pembaca') await ujiAtauAktifkan(a1, a2, false);
+  else if (cmd === 'aktifkan-pembaca') await ujiAtauAktifkan(a1, a2, true);
+  else if (cmd === 'nonaktifkan-pembaca') nonaktifkan(a1);
+  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh | simpan-template <xlsx> | isi-template <folder...> | daftar-pembaca | uji-pembaca <js> <bank> | aktifkan-pembaca <js> <bank> | nonaktifkan-pembaca <js>' });
 })().catch(e => { out({ ok: false, error: 'ERROR', pesan: String(e && e.message || e) }); process.exitCode = 1; });

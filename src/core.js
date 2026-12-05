@@ -229,8 +229,143 @@ var RK = (function () {
     t.neg = /TOLAK|RETUR|DENDA|PENALT|TUNGGAKAN|OVERDRAFT|INSUFFICIENT|DISHONOU?R|RETURN/.test(D);
   }
 
+  /* ---------- Bank Index "Mutasi Rekening" (internet banking) ---------- */
+  // Satu PDF berisi beberapa laporan bulanan berurutan ("Page x of n" per bulan). Kolom (pt, lebar 650):
+  // tanggal x<100, deskripsi 120-400, status D/C 400-430, nominal (tengah <540), saldo. Satu transaksi =
+  // blok baris (deskripsi di atas/bawah baris tanggal), antar baris dalam blok <=7pt.
+  // Ringkasan Saldo Awal / Total Kredit / Total Debet / Saldo Akhir ada di halaman pertama dan terakhir tiap bulan.
+  function numID(s) { return Math.round(parseFloat(String(s).replace(/\./g, '').replace(',', '.')) * 100) / 100; }
+  var AMT_ID = /^-?\d{1,3}(?:\.\d{3})*,\d{2}$/;
+  function isIndex(pages) {
+    var t = pages.slice(0, 1).map(function (p) { return p.items.map(function (i) { return i.s; }).join(' '); }).join(' ');
+    return /Mutasi Rekening/.test(t) && /Bank Index/i.test(t);
+  }
+  function parseIndex(pages) {
+    var periods = [], byKey = {}, txns = [], meta = null, issues = [];
+    pages.forEach(function (pg, pi) {
+      var sx = (pg.width || 650) / 650, it = pg.items;
+      var right = function (lab) {
+        var l = it.find(function (i) { return i.s === lab && i.x < 60 * sx; });
+        var v = l && it.find(function (i) { return Math.abs(i.y - l.y) < 2.5 * sx && i.x > 150 * sx && i.x < 400 * sx; });
+        return v ? v.s.trim() : '';
+      };
+      var per = /^(\d{2}\/\d{2}\/\d{4}) s\.d\. (\d{2}\/\d{2}\/\d{4})$/.exec(right('Periode'));
+      var hdr = it.find(function (i) { return i.s === 'Saldo' && i.x > 560 * sx; });
+      if (!per || !hdr) return;
+      if (!meta) meta = { account: right('Nomor Rekening'), name: right('Nama'), currency: right('Mata Uang') || 'IDR', bank: 'Bank Index', jenis: right('Jenis Rekening').replace(/\s*-\s*$/, '') };
+      var cur = byKey[per[1]];
+      if (!cur) { cur = byKey[per[1]] = { start: parseDMY(per[1]), end: parseDMY(per[2]), begin: null, totDebit: null, totCredit: null, endBal: null, idx: periods.length }; periods.push(cur); }
+      // Ringkasan bulan (label di kiri, nilai di kanan baris yang sama).
+      var sum = { 'Saldo Awal': 'begin', 'Total Kredit': 'totCredit', 'Total Debet': 'totDebit', 'Saldo Akhir': 'endBal' }, foot = Infinity;
+      Object.keys(sum).forEach(function (lab) {
+        var l = it.find(function (i) { return i.s === lab && i.x < 60 * sx; }); if (!l) return;
+        foot = Math.min(foot, l.y);
+        var v = it.find(function (i) { return Math.abs(i.y - l.y) < 2.5 * sx && i.x > 150 * sx && AMT_ID.test(i.s); });
+        if (v) cur[sum[lab]] = numID(v.s);
+      });
+      it.forEach(function (i) { if (/^Page \d+ of \d+$/.test(i.s) || /^Apabila kami/.test(i.s)) foot = Math.min(foot, i.y); });
+      var body = it.filter(function (i) { return i.y > hdr.y + 4 * sx && i.y < foot - 2 * sx; }).sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+      var lines = [];
+      body.forEach(function (i) { var L = lines[lines.length - 1]; if (L && Math.abs(L.y - i.y) <= 1.5 * sx) L.items.push(i); else lines.push({ y: i.y, items: [i] }); });
+      var blocks = [];
+      lines.forEach(function (L) { var B = blocks[blocks.length - 1]; if (B && L.y - B.lastY <= 7.5 * sx) { B.lines.push(L); B.lastY = L.y; } else blocks.push({ lines: [L], lastY: L.y }); });
+      blocks.forEach(function (B) {
+        var items = [].concat.apply([], B.lines.map(function (L) { return L.items; }));
+        var dt = items.filter(function (i) { return i.x < 100 * sx && /^\d{2}\/\d{2}\/\d{4}$/.test(i.s); });
+        if (dt.length !== 1) { issues.push('hal ' + (pi + 1) + ': blok tanpa/lebih dari satu tanggal: ' + items.map(function (i) { return i.s; }).join(' ').slice(0, 80)); return; }
+        var st = items.find(function (i) { return i.x >= 395 * sx && i.x < 435 * sx && /^[DC]$/.test(i.s); });
+        var amts = items.filter(function (i) { return AMT_ID.test(i.s) && i.x > 430 * sx; });
+        var nom = amts.find(function (i) { return (i.x + i.w / 2) / sx < 540; }), bal = amts.find(function (i) { return (i.x + i.w / 2) / sx >= 540; });
+        var descLines = B.lines.map(function (L) { return L.items.filter(function (i) { return i.x >= 110 * sx && i.x < 395 * sx; }).map(function (i) { return i.s; }).join(' ').trim(); }).filter(Boolean);
+        var amount = nom ? numID(nom.s) : 0, dc = st ? st.s : '';
+        txns.push({ page: pi + 1, period: cur.idx, date: parseDMY(dt[0].s), time: '', branch: '', journal: '',
+          desc: descLines.join(' | '), descLines: descLines, debit: dc === 'D' ? amount : 0, credit: dc === 'C' ? amount : 0, dc: dc, balance: bal ? numID(bal.s) : null });
+      });
+    });
+    if (!periods.length || !txns.length) throw new Error('FORMAT');
+    periods.forEach(function (p) { if (p.begin == null || p.totDebit == null || p.totCredit == null) issues.push('Ringkasan bulan ' + (p.idx + 1) + ' tidak lengkap'); p.begin = p.begin || 0; p.totDebit = p.totDebit || 0; p.totCredit = p.totCredit || 0; });
+    var cnt = {}; txns.forEach(function (t) { cnt[t.period] = (cnt[t.period] || 0) + 1; t.no = cnt[t.period]; });
+    var res = { meta: meta, periods: periods, txns: txns, issues: issues };
+    res.txns.forEach(function (t) { enrichIndex(t, res.meta); });
+    res.checks = validate(res);
+    return res;
+  }
+  function cpIndex(t) {
+    var L = t.descLines, d = t.desc.toUpperCase(), l0 = (L[0] || '').toUpperCase(), m;
+    if (/BUNGA|JASA GIRO/.test(d)) return 'JASA GIRO/BUNGA';
+    if (/PAJAK|PPH|TAX/.test(d)) return 'PAJAK (PPH)';
+    if (/^(BIAYA|ADM|BY )/.test(d)) return 'BIAYA ADMIN REKENING';
+    if (/PEMBAYARAN PINJ|^ANG(SURAN)?\b/.test(d)) return 'ANGSURAN PINJAMAN';
+    if (/ASKEB|ASURANSI|PREMI/.test(d)) return 'ASURANSI';
+    if (/SETOR(AN)? TUNAI|CASH DEP/.test(d)) return 'SETOR TUNAI';
+    if (/TARIK(AN)? TUNAI|CASH WD/.test(d)) return 'TARIK TUNAI';
+    if (/^TRF MASUK EDC/.test(l0)) return 'TRF MASUK EDC/ATM';
+    if ((m = /^(?:BIFAST|TRF|TRANSFER|LLG)\s+([A-Z][A-Z .,&'-]{2,})/.exec(l0))) return m[1].replace(/\s+/g, ' ').trim().slice(0, 45);
+    if ((m = /^(SKN|RTGS)\s+(\d{6,})/.exec(l0))) return m[1] + ' KE REK ' + m[2];
+    if ((m = /^OB (\d{6,})/.exec(l0))) return 'PINDAH BUKU REK ' + m[1];
+    return l0.slice(0, 45);
+  }
+  function enrichIndex(t, meta) {
+    var l0 = (t.descLines[0] || '').toUpperCase(), m = /^(?:OB|SKN|RTGS|KE)\s+(\d{6,})/.exec(l0) || /^(\d{8,})\s+TGL\./.exec(l0), acct = m ? m[1] : '';
+    var cp = cpIndex(t);
+    // "OB <rek ini> ... - DARI <rek lain, terpotong>": kiriman masuk dari rekening Bank Index lain.
+    if (acct && acct === meta.account) { var dm = /DARI\s*\|?\s*(\d+)/.exec(t.desc.toUpperCase()); acct = ''; cp = 'PINDAH BUKU DARI REK ' + (dm ? dm[1] + '…' : '?'); }
+    enrichGeneric(t, meta, cp, acct);
+  }
+  // Netting/negative info umum untuk pembaca yang tidak punya aturan sendiri (Bank Index, pembaca tambahan).
+  function enrichGeneric(t, meta, cp, acct) {
+    var hk = holderKey(meta.name), D = t.desc.toUpperCase(), r = '';
+    t.cp = cp; t.cpAcct = acct || '';
+    if (t.cp === 'JASA GIRO/BUNGA') r = 'Jasa giro/bunga';
+    else if (t.cp === 'PAJAK (PPH)') r = 'Pajak';
+    else if (t.cp === 'BIAYA ADMIN REKENING') r = 'Biaya admin';
+    else if (t.cpAcct && t.cpAcct === meta.account) r = 'Rekening sendiri';
+    else if (hk && t.cp.replace(/^PT\s+/, '').indexOf(hk) === 0) { r = 'Pindah buku rek. sendiri'; t.cp = meta.name.replace(/^PT\.?\s*/i, '').toUpperCase() + ' (REK SENDIRI)'; }
+    else if (/REVERSAL|KOREKSI|PEMBATALAN/.test(D)) r = 'Koreksi/reversal';
+    t.netReason = r; t.net = !!r;
+    t.neg = /TOLAK|RETUR|DENDA|PENALT|TUNGGAKAN|OVERDRAFT|INSUFFICIENT|DISHONOU?R/.test(D);
+  }
+
+  /* ---------- pembaca tambahan (dibuat lewat bot, aktif hanya setelah lolos cek saldo) ---------- */
+  // p = { nama, cocok(pages) -> bool, parse(pages, H) -> { meta, periods, txns }, counterparty?(t) -> string }
+  // periods: { start, end, begin, totDebit, totCredit, endBal? }; txns: { period, date{y,m,d}, desc, debit, credit, dc, balance }.
+  var extraParsers = [];
+  var HELPERS = { parseDMY: parseDMY, parseDMonY: parseDMonY, numID: numID, num: num, AMT_ID: AMT_ID };
+  function addParser(p) {
+    if (!p || typeof p.cocok !== 'function' || typeof p.parse !== 'function' || !p.nama) throw new Error('PEMBACA');
+    extraParsers = extraParsers.filter(function (x) { return x.nama !== p.nama; }).concat([p]);
+  }
+  function finishExtra(p, pages) {
+    var res = p.parse(pages, HELPERS);
+    if (!res || !res.meta || !res.periods || !res.periods.length || !res.txns || !res.txns.length) throw new Error('FORMAT');
+    res.meta.bank = res.meta.bank || p.nama; res.meta.currency = res.meta.currency || 'IDR';
+    res.periods.forEach(function (q, i) { q.idx = i; });
+    var cnt = {};
+    res.txns.forEach(function (t) {
+      cnt[t.period] = (cnt[t.period] || 0) + 1; t.no = cnt[t.period];
+      t.desc = String(t.desc || ''); t.descLines = t.descLines || t.desc.split(' | ');
+      t.debit = r2(+t.debit || 0); t.credit = r2(+t.credit || 0); t.dc = t.dc || (t.debit ? 'D' : t.credit ? 'C' : '');
+      t.time = t.time || ''; t.branch = t.branch || ''; t.journal = t.journal || '';
+      enrichGeneric(t, res.meta, String((p.counterparty ? p.counterparty(t) : cpIndex(t)) || '').toUpperCase().slice(0, 45), '');
+    });
+    res.pembaca = p.nama; res.issues = res.issues || [];
+    res.checks = validate(res);
+    return res;
+  }
+
   /** Pilih parser sesuai bank. Melempar Error('FORMAT') kalau tidak ada yang cocok. */
-  function parse(pages) { return isCIMB(pages) ? parseCIMB(pages) : parseBNI(pages); }
+  function parse(pages) {
+    if (isCIMB(pages)) return parseCIMB(pages);
+    if (isIndex(pages)) return parseIndex(pages);
+    // BNI dulu (pembaca bawaan); pembaca tambahan hanya dicoba untuk PDF yang tidak dikenali.
+    try { return parseBNI(pages); } catch (e) { if (!e || e.message !== 'FORMAT') throw e; }
+    for (var k = 0; k < extraParsers.length; k++) {
+      var ok = false;
+      try { ok = extraParsers[k].cocok(pages); } catch (e) { ok = false; }
+      if (ok) return finishExtra(extraParsers[k], pages);
+    }
+    throw new Error('FORMAT');
+  }
 
   /* ---------- counterparty, netting, negative info ---------- */
   var TITLES = /^(?:Sdri|Sdr|Sdra|Ibu|Bpk|Bapak|Saudara|Saudari|Tn|Ny|Nn|Mr|Mrs|Ms)\.?\s+/i;
@@ -599,6 +734,6 @@ var RK = (function () {
   function uniqSorted(a) { var s = {}; a.forEach(function (x) { if (x) s[x] = 1; }); return Object.keys(s).sort(function (x, y) { return x.localeCompare(y); }); }
   function fmtD(d) { return d ? ('0' + d.d).slice(-2) + '/' + ('0' + d.m).slice(-2) + '/' + d.y : ''; }
 
-  return { extractPages: extractPages, parse: parse, parseBNI: parseBNI, parseCIMB: parseCIMB, isCIMB: isCIMB, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
+  return { extractPages: extractPages, parse: parse, parseBNI: parseBNI, parseCIMB: parseCIMB, isCIMB: isCIMB, parseIndex: parseIndex, isIndex: isIndex, addParser: addParser, finishExtra: finishExtra, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
 })();
 if (typeof module !== 'undefined') module.exports = RK;

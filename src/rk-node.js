@@ -48,7 +48,7 @@ async function processPdf(buffer, pdfName, resultType = 'ALL') {
     `Cek saldo berjalan: ${c.balanceOk ? 'COCOK' : 'SELISIH di ' + c.badRows.length + ' baris'}`,
     `Cek total vs header PDF: ${c.totalsOk ? 'COCOK' : 'ADA SELISIH'}`,
     `Result type: ${rt === 'CONVERT' ? 'CONVERT ONLY' : rt}`
-  ].join('\n');
+  ].concat(res.pembaca ? [`Dibaca dengan pembaca tambahan "${res.pembaca}" (dibuat lewat chat).`] : []).join('\n');
   return { xlsx, fileName: outName(pdfName, rt), summary, ok, res };
 }
 
@@ -103,4 +103,72 @@ async function pdfInfo(buffer) {
   return { halaman: pages.length, teks, adaTeks: teks >= 10 * Math.max(1, pages.length) }; // rata-rata ≥10 potongan teks per halaman
 }
 
-module.exports = { processPdf, pdfInfo, resultTypeFrom, statementText, RESULT_TYPES };
+/* ---------- pembaca bank tambahan (dibuat agen lewat chat) ----------
+ * File .js di folder pembaca (di luar folder skill), bentuk:
+ *   module.exports = { nama: 'Bank X', cocok(pages) {...}, parse(pages, H) { return { meta, periods, txns } }, counterparty(t) {...} }
+ * Pembaca baru dipakai setelah "aktifkan-pembaca" lolos di SEMUA PDF contoh bank itu: saldo berjalan tiap
+ * transaksi dan total debet/kredit per bulan sama persis dengan PDF. aktif.json mencatat sidik (sha256) file
+ * saat lolos; file yang diubah sesudahnya tidak dipakai sampai diuji ulang.
+ */
+const crypto = require('crypto'), fsx = require('fs'), pathx = require('path');
+const sha = f => crypto.createHash('sha256').update(fsx.readFileSync(f)).digest('hex');
+function bacaAktif(dir) { try { return JSON.parse(fsx.readFileSync(pathx.join(dir, 'aktif.json'), 'utf8')); } catch { return {}; } }
+function muatModul(file) { delete require.cache[require.resolve(file)]; return require(file); }
+
+/** Daftarkan pembaca tambahan yang aktif dan belum berubah sejak diuji. */
+function muatPembaca(dir) {
+  const hasil = [];
+  if (!dir || !fsx.existsSync(dir)) return hasil;
+  for (const [f, info] of Object.entries(bacaAktif(dir))) {
+    const file = pathx.join(dir, f);
+    let status = 'aktif';
+    try {
+      if (!fsx.existsSync(file)) status = 'file hilang';
+      else if (sha(file) !== info.sha256) status = 'berubah sejak diuji (jalankan aktifkan-pembaca lagi)';
+      else RK.addParser(muatModul(file));
+    } catch (e) { status = 'gagal dimuat: ' + (e && e.message || e); }
+    hasil.push({ file: f, nama: info.nama, status, diuji: info.diuji });
+  }
+  return hasil;
+}
+
+/** Uji satu file pembaca terhadap PDF contoh. Tidak mendaftarkan apa pun. */
+async function ujiPembaca(file, pdfs) {
+  const p = muatModul(pathx.resolve(file));
+  if (!p || !p.nama || typeof p.cocok !== 'function' || typeof p.parse !== 'function') throw new Error('Modul harus mengekspor { nama, cocok(pages), parse(pages, H) }');
+  const hasil = [];
+  for (const pdf of pdfs) {
+    const r = { pdf: pathx.basename(pdf), lolos: false };
+    try {
+      const pages = await RK.extractPages(pdfjsLib, new Uint8Array(fsx.readFileSync(pdf)));
+      r.cocok = !!p.cocok(pages);
+      if (!r.cocok) { r.masalah = 'cocok() = false untuk PDF ini'; hasil.push(r); continue; }
+      const res = RK.finishExtra(p, pages), c = res.checks;
+      r.transaksi = res.txns.length; r.bulan = res.periods.length;
+      r.saldoBerjalanCocok = c.balanceOk; r.totalCocok = c.totalsOk;
+      r.periode = res.periods.map((q, i) => ({ bulan: RK.periodLabel(q), saldoAwal: q.begin, debetPdf: q.totDebit, kreditPdf: q.totCredit, debetHitung: c.periods[i].debit, kreditHitung: c.periods[i].credit, cocok: c.periods[i].debitOk && c.periods[i].creditOk && c.periods[i].endOk }));
+      r.barisSalah = c.badRows.slice(0, 8).map(i => { const t = res.txns[i]; return { no: i + 1, tanggal: RK.fmtD(t.date), desc: t.desc.slice(0, 80), debet: t.debit, kredit: t.credit, saldoPdf: t.balance }; });
+      // Total per bulan harus dibaca dari ringkasan PDF; kalau kosong, cek total tidak berarti apa-apa.
+      const totalNol = res.periods.every(q => !q.totDebit && !q.totCredit);
+      if (totalNol) r.masalah = 'Total debet/kredit per bulan kosong: baca dari ringkasan di PDF.';
+      r.lolos = r.transaksi > 0 && c.balanceOk && c.totalsOk && !totalNol;
+      r.contohTransaksi = res.txns.slice(0, 3).map(t => ({ tanggal: RK.fmtD(t.date), cp: t.cp, debet: t.debit, kredit: t.credit, saldo: t.balance }));
+    } catch (e) { r.masalah = 'Error: ' + String(e && e.stack || e).split('\n').slice(0, 3).join(' | '); }
+    hasil.push(r);
+  }
+  return { nama: p.nama, hasil, lolos: hasil.length > 0 && hasil.every(x => x.lolos) };
+}
+
+/** Uji lalu catat di aktif.json kalau lolos di semua contoh; kalau tidak lolos, pembaca itu dinonaktifkan. */
+async function aktifkanPembaca(dir, file, pdfs) {
+  const rel = pathx.relative(dir, pathx.resolve(file));
+  if (!rel || rel.startsWith('..') || pathx.isAbsolute(rel) || !/\.c?js$/.test(rel)) throw new Error('File pembaca harus .js di dalam ' + dir);
+  const before = sha(file), u = await ujiPembaca(file, pdfs);
+  const aktif = bacaAktif(dir);
+  if (u.lolos && sha(file) === before) aktif[rel] = { nama: u.nama, sha256: before, diuji: pdfs.map(f => pathx.basename(f)), waktu: new Date().toISOString() };
+  else delete aktif[rel];
+  fsx.writeFileSync(pathx.join(dir, 'aktif.json'), JSON.stringify(aktif, null, 1) + '\n');
+  return Object.assign(u, { aktif: !!aktif[rel] });
+}
+
+module.exports = { processPdf, pdfInfo, resultTypeFrom, statementText, RESULT_TYPES, muatPembaca, ujiPembaca, aktifkanPembaca };
