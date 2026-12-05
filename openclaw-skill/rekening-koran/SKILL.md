@@ -61,6 +61,19 @@ Hitung dari data, lalu laporkan:
 
 Kamu membantu analisa; keputusan kredit tetap di tangan analis.
 
+## 3a. Template analisa rekening koran (Excel "Bank 1..10")
+
+Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt). Skrip mengisi per sheet Bank: identitas rekening, bulan, PENGENDAPAN (saldo akhir per tanggal) dan MUTASI (daftar debet/kredit). **Transaksi yang dinetting (N) tidak dimasukkan.** Rumus template dihitung ulang saat dibuka di Excel.
+
+- *File .xlsx masuk* dan pengguna bilang itu template (atau namanya mirip "analisa rekening koran"): `rk simpan-template "<path xlsx>"`. Balas: template tersimpan (`sheetBank` sheet Bank). Template lama diganti.
+- *"isi template" / "masukkan ke template analisa"*:
+  1. `rk daftar`. Kalau `adaTemplate` false, minta file templatenya dulu.
+  2. Tentukan rekening dan urutannya (folder ke-1 = Bank 1, dst., maks. 10). Kalau pengguna tidak menyebut, usulkan rekening-rekening terbaru dari kiriman terakhir dan **minta konfirmasi urutan** sebelum menjalankan, contoh: "Bank 1 = BNI 745, Bank 2 = CIMB 8300. Lanjut?"
+  3. `rk isi-template <folder1> <folder2> ...` (nama folder dari `rk daftar`; hanya yang `bisaTemplate` true; yang false harus dikirim ulang PDF-nya).
+  4. Kirim file `kirim` lewat `MEDIA:`. Laporkan per sheet dari `laporan`: bank + rekening, bulan, debet `nDebet`x Rp `debet`, kredit `nKredit`x Rp `kredit`, dan `dibuang` transaksi dinetting yang tidak dimasukkan. Sampaikan semua `peringatan` apa adanya.
+  5. Ingatkan: buka di Excel (rumus dihitung ulang otomatis); netting otomatis — kalau perlu ubah netting per transaksi, pakai aplikasi web lalu tombol "Isi template analisa…".
+- Template berisi data debitur lain: jangan dikirim ke siapa pun selain pengirimnya, dan jangan dibaca/diringkas isinya kecuali diminta.
+
 ## 4. Format balasan WhatsApp
 
 - *tebal* satu bintang, _miring_ garis bawah; jangan pakai #, tabel markdown, atau **dua bintang**.

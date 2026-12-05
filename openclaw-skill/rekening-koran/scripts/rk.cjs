@@ -8,6 +8,8 @@
  *   node rk.cjs bersihkan [hari]                        hapus data yang lebih tua dari N hari
  *   node rk.cjs contoh <pdf> <bank> [keterangan]        simpan PDF format belum didukung sebagai contoh
  *   node rk.cjs daftar-contoh                           jumlah contoh per bank
+ *   node rk.cjs simpan-template <file.xlsx>             simpan template "analisa rekening koran" (sheet Bank 1..10)
+ *   node rk.cjs isi-template <folder> [folder ...]      isi template: folder ke-1 = Bank 1, dst. (hanya transaksi tanpa netting)
  *
  * Hasil disimpan di $RK_DATA_DIR (default <workspace agen>/data/rekening-koran).
  * Data lebih tua dari $RK_RETENSI_HARI hari (default 30; 0 = mati) dihapus otomatis setiap kali
@@ -107,6 +109,8 @@ async function proses(pdfPath, typeArg) {
   fs.writeFileSync(path.join(dir, 'ringkasan.txt'), r.summary + '\n');
   const kirim = salinKeluar(excel, r.fileName);
   fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ pdf: path.resolve(pdfPath), kirim }) + '\n');
+  // Data lengkap (termasuk tanda netting) untuk "isi-template".
+  fs.writeFileSync(path.join(dir, 'res.json'), JSON.stringify(r.res));
   // Bersihkan data lama setelah yang baru tersimpan; gagal bersih tidak boleh menggagalkan proses.
   let dibersihkan = 0;
   try { dibersihkan = bersihkanLama(RETENSI_HARI); } catch { /* abaikan */ }
@@ -158,11 +162,14 @@ function bersihkan(arg) {
 }
 
 function daftar() {
-  const rekening = folderData().sort().reverse().map(dir => {
+  const all = folderData().sort().reverse(), isTpl = d => /-template-analisa$/.test(d);
+  const rekening = all.filter(d => !isTpl(d)).map(dir => {
     const ring = path.join(dir, 'ringkasan.txt');
-    return { folder: dir, data: path.join(dir, 'data.txt'), ringkasan: fs.existsSync(ring) ? fs.readFileSync(ring, 'utf8').trim() : '' };
+    return { folder: dir, data: path.join(dir, 'data.txt'), bisaTemplate: fs.existsSync(path.join(dir, 'res.json')), ringkasan: fs.existsSync(ring) ? fs.readFileSync(ring, 'utf8').trim() : '' };
   });
-  out({ ok: true, rekening });
+  // Hasil "isi-template" sebelumnya (berisi data beberapa rekening; ikut retensi dan "hapus").
+  const templateTerisi = all.filter(isTpl);
+  out({ ok: true, rekening, templateTerisi, adaTemplate: fs.existsSync(TEMPLATE()) });
 }
 
 function hapus(target) {
@@ -179,6 +186,62 @@ function hapus(target) {
   out({ ok: true, dihapus: dirs.length });
 }
 
+/* ---------- template analisa rekening koran ---------- */
+// Template menyimpan data debitur lain (sheet AK/ST): disimpan di folder data sendiri, diblok git.
+function templateDir() {
+  const dir = path.resolve(process.env.RK_TEMPLATE_DIR || path.join(DATA_DIR, '..', 'template-analisa'));
+  fs.mkdirSync(dir, { recursive: true });
+  const gi = path.join(dir, '.gitignore');
+  if (!fs.existsSync(gi)) fs.writeFileSync(gi, '# Template berisi data debitur: jangan di-commit\n*\n');
+  return dir;
+}
+const TEMPLATE = () => path.join(templateDir(), 'template.xlsx');
+
+async function simpanTemplate(xlsx) {
+  if (!xlsx || !fs.existsSync(xlsx)) return out({ ok: false, error: 'FILE_TIDAK_ADA', pesan: 'File template tidak ditemukan: ' + xlsx });
+  const JSZip = require('jszip'), buf = fs.readFileSync(xlsx);
+  let names = [];
+  try {
+    const zip = await JSZip.loadAsync(buf);
+    names = ((await zip.file('xl/workbook.xml').async('string')).match(/<sheet\b[^>]*\bname="([^"]+)"/g) || []).map(s => /name="([^"]+)"/.exec(s)[1]);
+  } catch { return out({ ok: false, error: 'BUKAN_XLSX', pesan: 'File ini bukan Excel .xlsx yang bisa dibaca.' }); }
+  const bank = names.filter(n => /^Bank \d+$/.test(n));
+  if (!bank.includes('Bank 1')) return out({ ok: false, error: 'TEMPLATE', pesan: 'Ini bukan template analisa: sheet "Bank 1" tidak ada.' });
+  fs.copyFileSync(xlsx, TEMPLATE());
+  out({ ok: true, template: TEMPLATE(), sheetBank: bank.length, namaAsli: path.basename(xlsx) });
+}
+
+async function isiTemplate(folders) {
+  if (!fs.existsSync(TEMPLATE())) return out({ ok: false, error: 'BELUM_ADA_TEMPLATE', pesan: 'Template belum disimpan. Kirim file template analisa (.xlsx) dulu.' });
+  if (!folders.length) return out({ ok: false, error: 'FOLDER_KOSONG', pesan: 'Sebutkan folder rekening (lihat "daftar"); urutan = Bank 1, Bank 2, ...' });
+  const root = path.resolve(DATA_DIR), list = [], dipakai = [];
+  for (const f of folders) {
+    const d = path.resolve(f.includes('/') ? f : path.join(root, f));
+    if (path.dirname(d) !== root || !fs.existsSync(d)) return out({ ok: false, error: 'FOLDER', pesan: 'Folder rekening tidak ditemukan: ' + f });
+    const rj = path.join(d, 'res.json');
+    if (!fs.existsSync(rj)) return out({ ok: false, error: 'PROSES_ULANG', pesan: 'Rekening ' + path.basename(d) + ' diproses sebelum fitur template ada; kirim ulang PDF-nya.' });
+    list.push(JSON.parse(fs.readFileSync(rj, 'utf8'))); dipakai.push(path.basename(d));
+  }
+  const RKT = require('../lib/template-fill.js');
+  let r;
+  try { r = await RKT.fill(require('jszip'), fs.readFileSync(TEMPLATE()), list, { type: 'nodebuffer' }); }
+  catch (e) {
+    const m = String(e && e.message || e);
+    if (m === 'TEMPLATE') return out({ ok: false, error: 'TEMPLATE', pesan: 'Template tersimpan rusak atau bukan template analisa; kirim ulang templatenya.' });
+    if (/^KEPENUHAN:/.test(m)) { const [, bln, sisi, n] = m.split(':'); return out({ ok: false, error: 'KEPENUHAN', pesan: `${bln}: ${n} transaksi ${sisi} setelah netting, template hanya ${RKT.MUT_ROWS} baris per bulan.` }); }
+    throw e;
+  }
+  // Hasil disimpan seperti hasil proses (ikut retensi), lalu disalin ke outbound untuk dikirim.
+  const d = new Date();
+  const dir = path.join(DATA_DIR, `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}-template-analisa`);
+  fs.mkdirSync(dir, { recursive: true });
+  const name = `analisa rekening koran ${p2(d.getDate())}-${p2(d.getMonth() + 1)}-${d.getFullYear()}.xlsx`, file = path.join(dir, name);
+  fs.writeFileSync(file, r.data);
+  const kirim = salinKeluar(file, name);
+  fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ kirim, dari: dipakai }) + '\n');
+  out({ ok: true, excel: file, kirim, laporan: r.laporan, peringatan: r.peringatan });
+}
+
 const [cmd, a1, a2, ...rest] = process.argv.slice(2);
 (async () => {
   if (cmd === 'proses') await proses(a1, a2);
@@ -187,5 +250,7 @@ const [cmd, a1, a2, ...rest] = process.argv.slice(2);
   else if (cmd === 'bersihkan') bersihkan(a1);
   else if (cmd === 'contoh') await contoh(a1, a2, ...rest);
   else if (cmd === 'daftar-contoh') daftarContoh();
-  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh' });
+  else if (cmd === 'simpan-template') await simpanTemplate(a1);
+  else if (cmd === 'isi-template') await isiTemplate([a1, a2, ...rest].filter(Boolean));
+  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh | simpan-template <xlsx> | isi-template <folder...>' });
 })().catch(e => { out({ ok: false, error: 'ERROR', pesan: String(e && e.message || e) }); process.exitCode = 1; });

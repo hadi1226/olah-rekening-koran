@@ -1,4 +1,4 @@
-"""Gabungkan src/core.js ke src/template.html -> index.html (satu file, siap publish).
+"""Gabungkan src/core.js + src/template-fill.js ke src/template.html -> index.html (satu file, siap publish).
 
 Hash SHA-256 setiap <script> inline dihitung di sini dan dimasukkan ke CSP,
 sehingga browser hanya menjalankan skrip yang memang ada di halaman ini.
@@ -10,7 +10,8 @@ from pathlib import Path
 
 root = Path(__file__).parent
 tpl = (root / 'src' / 'template.html').read_text(encoding='utf-8')
-core = (root / 'src' / 'core.js').read_text(encoding='utf-8').replace('</script', '<\\/script')
+js = lambda name: (root / 'src' / name).read_text(encoding='utf-8').replace('</script', '<\\/script')
+core = js('core.js') + '\n' + js('template-fill.js')
 # Akhir baris diseragamkan ke LF supaya hash sama di laptop (CRLF) dan di GitHub (LF).
 html = tpl.replace('/*CORE*/', core).replace('\r\n', '\n')
 

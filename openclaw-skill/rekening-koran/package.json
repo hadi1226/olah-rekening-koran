@@ -5,6 +5,7 @@
   "description": "Alat skill OpenClaw: PDF rekening koran BNI/CIMB Niaga -> Excel + data untuk dianalisa agen.",
   "dependencies": {
     "exceljs": "4.4.0",
+    "jszip": "3.10.1",
     "pdfjs-dist": "3.11.174"
   }
 }

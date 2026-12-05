@@ -145,6 +145,8 @@ tr.isnet td{background:light-dark(#fff4cc,#3a3214)}
       <label>File: <select id="selF"></select></label>
       <button class="btn mar" id="resave" style="width:auto">Simpan ulang Excel</button>
       <button class="btn" id="reset">Kembalikan netting otomatis</button>
+      <button class="btn mar" id="tplBtn" style="width:auto" title="Isi file template analisa rekening koran (sheet Bank 1, Bank 2, ...) dengan hasil netting semua file">Isi template analisa…</button>
+      <input type="file" id="tplFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       <span class="cnt" id="msg" role="status"></span>
     </div>
     <div class="facts" id="facts"></div>
@@ -359,6 +361,28 @@ $('resave').addEventListener('click', async () => {
   try { await save(name, new Blob([await book(cur, rt)], {type: XT})); $('msg').textContent = 'Tersimpan: ' + name; log('Excel disimpan ulang: ' + name, 'o'); }
   catch (e) { $('msg').textContent = saveErr(e); }
   finally { b.disabled = false; }
+});
+// Isi template analisa (sheet Bank 1..10): semua file hasil proses, urut seperti daftar File, dengan netting saat ini.
+$('tplBtn').addEventListener('click', () => { if (results.length) $('tplFile').click(); });
+$('tplFile').addEventListener('change', async ev => {
+  const f = ev.target.files[0]; ev.target.value = '';
+  if (!f || !results.length) return;
+  const b = $('tplBtn'); b.disabled = true; $('msg').textContent = 'Mengisi template…';
+  try {
+    const r = await RKT.fill(window.JSZip, await f.arrayBuffer(), results.map(x => x.res), {type: 'blob'});
+    const name = f.name.replace(/\.xlsx$/i, '') + ' - terisi ' + stamp().slice(0, 10).replace(/\//g, '-') + '.xlsx';
+    log('Template analisa: ' + f.name, 'm');
+    r.laporan.forEach(l => log('    ' + l.sheet + ' = ' + l.bank + ' ' + l.rekening + ' (' + l.bulan.join(', ') + '): debet ' + l.nDebet + 'x Rp ' + rp(l.debet) + ', kredit ' + l.nKredit + 'x Rp ' + rp(l.kredit) + ', ' + l.dibuang + ' transaksi dinetting tidak dimasukkan'));
+    r.peringatan.forEach(w => log('    ' + w, 'e'));
+    await save(name, new Blob([r.data], {type: XT}));
+    $('msg').textContent = 'Tersimpan: ' + name; log('Template terisi disimpan: ' + name + '. Rumus dihitung ulang saat dibuka di Excel.', 'o');
+  } catch (e) {
+    const m = String(e && e.message || e);
+    $('msg').textContent = m === 'TEMPLATE' ? 'File ini bukan template analisa (sheet "Bank 1" tidak ada).'
+      : /^KEPENUHAN:/.test(m) ? 'Template penuh: ' + m.split(':')[1] + ' punya ' + m.split(':')[3] + ' transaksi ' + m.split(':')[2] + ', template hanya 324 baris.'
+      : e && e.code ? saveErr(e) : 'Gagal mengisi template: ' + m;
+    log($('msg').textContent, 'e');
+  } finally { b.disabled = false; }
 });
 // PDF dari luar halaman: menu Bagikan (Android) atau "Buka dengan" (desktop).
 function acceptFiles(list, from) {

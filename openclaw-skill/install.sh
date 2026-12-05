@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Pasang/perbarui skill "rekening-koran" ke OpenClaw (jalankan di Ubuntu/WSL).
 #   bash /mnt/c/Users/User/Documents/PDFXtractor/olah-rekening-koran/openclaw-skill/install.sh
-# Menyalin SKILL.md, scripts/ dan src/core.js + src/rk-node.js (sebagai lib/), lalu npm install.
+# Menyalin SKILL.md, scripts/ dan src/core.js + rk-node.js + template-fill.js (sebagai lib/), lalu npm install.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +16,7 @@ mkdir -p "$DEST/scripts" "$DEST/lib"
 cp "$REPO/openclaw-skill/rekening-koran/SKILL.md" "$DEST/SKILL.md"
 cp "$REPO/openclaw-skill/rekening-koran/package.json" "$DEST/package.json"
 cp "$REPO/openclaw-skill/rekening-koran/scripts/rk.cjs" "$DEST/scripts/rk.cjs"
-cp "$REPO/src/core.js" "$REPO/src/rk-node.js" "$DEST/lib/"
+cp "$REPO/src/core.js" "$REPO/src/rk-node.js" "$REPO/src/template-fill.js" "$DEST/lib/"
 # Akhir baris Windows (CRLF) dibuang supaya skrip jalan di Linux.
 sed -i 's/\r$//' "$DEST/SKILL.md" "$DEST/scripts/rk.cjs" "$DEST/lib/"*.js "$DEST/package.json"
 chmod +x "$DEST/scripts/rk.cjs"

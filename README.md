@@ -14,6 +14,19 @@ Semua proses berjalan di browser; PDF tidak di-upload ke server mana pun.
 1. `python build.py`, lalu buka `index.html` di browser (perlu internet untuk memuat pdf.js, ExcelJS, JSZip dari cdnjs).
 2. Uji: `npm install` lalu `node test/run-test.js path/ke/rekening.pdf`.
 
+## Isi template analisa rekening koran
+`src/template-fill.js` mengisi template Excel analisa (sheet `Bank 1`..`Bank 10`, Total, Rekapt) dari hasil olah:
+identitas rekening, dropdown bulan/jumlah bulan/mata uang, PENGENDAPAN (saldo akhir per tanggal, baris 17–48)
+dan MUTASI (daftar debet/kredit, baris 57–380). Transaksi yang dinetting tidak dimasukkan; rumus template
+dihitung ulang saat file dibuka di Excel. File diedit di level XML (JSZip) supaya dropdown, proteksi sheet,
+gambar dan link eksternal tetap utuh. Maksimal 6 bulan per rekening dan 324 transaksi per sisi per bulan.
+
+- Web: proses PDF (bulk: urutan file = Bank 1, Bank 2, ...), ubah netting bila perlu, lalu tab Convert Result →
+  **Isi template analisa…** dan pilih file template.
+- Bot: kirim file template ke bot (disimpan di `~/.openclaw/workspace-rk/data/template-analisa/`), lalu minta
+  "isi template"; bot menanyakan urutan rekening dulu. Netting di bot selalu otomatis.
+- Template berisi data debitur, jadi tidak disimpan di repo.
+
 ## Skill OpenClaw (cara utama untuk WhatsApp)
 Skill `rekening-koran` untuk agen OpenClaw (WSL/Ubuntu, runtime Claude Code dengan langganan Claude):
 PDF rekening koran yang dikirim ke bot OpenClaw diolah jadi Excel, lalu agen menjawab pertanyaan dan menganalisa dari datanya.
