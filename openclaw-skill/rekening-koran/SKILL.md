@@ -90,7 +90,7 @@ Kamu membantu analisa; keputusan kredit tetap di tangan analis.
 
 ## 3a. Template analisa rekening koran (Excel "Bank 1..10")
 
-Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt). Skrip mengisi per sheet Bank: identitas rekening, bulan, PENGENDAPAN (saldo akhir per tanggal) dan MUTASI (daftar debet/kredit). Sheet ST (setoran tunai) diisi untuk 3 rekening pertama: bulan, kredit per bulan (rumus ke sheet Bank) dan total setoran tunai per bulan (transaksi SETOR TUNAI / CASH DEPOSIT; transfer yang keterangannya menyebut setor tunai tidak dihitung). **Transaksi yang dinetting (N) tidak dimasukkan.** Rumus template dihitung ulang saat dibuka di Excel.
+Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt). Skrip mengisi per sheet Bank: identitas rekening, bulan, PENGENDAPAN (saldo akhir per tanggal) dan MUTASI (daftar debet/kredit). Sheet ST (setoran tunai) diisi untuk semua rekening (rekening ke-4 dst. otomatis mendapat baris tambahan; tidak perlu skrip lain): bulan, kredit per bulan (rumus ke sheet Bank) dan total setoran tunai per bulan (transaksi SETOR TUNAI / CASH DEPOSIT; transfer yang keterangannya menyebut setor tunai tidak dihitung). **Transaksi yang dinetting (N) tidak dimasukkan.** Rumus template dihitung ulang saat dibuka di Excel.
 
 - *File .xlsx masuk* dan pengguna bilang itu template (atau namanya mirip "analisa rekening koran"): `rk simpan-template "<path xlsx>"`. Balas: template tersimpan (`sheetBank` sheet Bank). Template lama diganti.
 - *"isi template" / "masukkan ke template analisa"*:

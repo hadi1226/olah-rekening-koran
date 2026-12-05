@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <!-- CSP: halaman hanya boleh memuat dan menghubungi alamatnya sendiri, jadi PDF nasabah tidak bisa terkirim ke luar.
      Hash skrip inline (CSP_SCRIPT_HASHES) diisi otomatis oleh build.py. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-pWXtCIENqyK+xZx9E8dghpQ+cWVCitAcSbUNM3u8Whs=' 'sha256-dD3i0lvusJOeDJ2vajluuosmbCyKrZYAgwiM/Hybs4Q=' 'sha256-ivHEvEfD6ub2iM0K1cv3DCxiBIwGHy3GcKbmOsrGTvc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-m1yRJBSRS36MGuNQbZgyGZxVQukyK6HQ626lBvylps4=' 'sha256-dD3i0lvusJOeDJ2vajluuosmbCyKrZYAgwiM/Hybs4Q=' 'sha256-ivHEvEfD6ub2iM0K1cv3DCxiBIwGHy3GcKbmOsrGTvc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Olah Rekening Koran</title>
 <link rel="manifest" href="manifest.webmanifest">
@@ -954,8 +954,9 @@ if (typeof module !== 'undefined') module.exports = RK;
  *   PENGENDAPAN (baris 17-48): tanggal + saldo akhir hari itu; baris pertama tgl awal periode,
  *     baris terakhir hari sesudah akhir periode (tanpa saldo) supaya jumlah hari pas.
  *   MUTASI (baris 57-380): daftar nominal debet dan kredit, HANYA transaksi yang tidak dinetting.
- * Sheet ST (setoran tunai, 3 rekening pertama): bulan, mutasi kredit (rumus ke sheet Bank N) dan
- *   total setoran tunai per bulan; B1 = nama debitur (pemilik rekening pertama).
+ * Sheet ST (setoran tunai, semua rekening): bulan, mutasi kredit (rumus ke sheet Bank N) dan
+ *   total setoran tunai per bulan; B1 = nama debitur (pemilik rekening pertama). Template punya 3 baris
+ *   bank; untuk rekening ke-4 dst. baris disisipkan (growST) dan rumus total/rasio ikut bergeser.
  */
 (function (root) {
   'use strict';
@@ -1059,16 +1060,88 @@ if (typeof module !== 'undefined') module.exports = RK;
   function isCashDeposit(t) { return t.credit > 0 && /^SETOR TUNAI\b/.test(t.cp || ''); }
   function monthsOf(res) { return res.periods.slice(-BLOCKS.length); } // bulan yang masuk ke sheet Bank (maks. 6 terakhir)
 
-  /* ---------- sheet ST (setoran tunai): 3 baris bank x 6 kolom bulan ---------- */
+  /* ---------- sheet ST (setoran tunai): baris bank (min. 3) x 6 kolom bulan ---------- */
   // B5:G5 nama bulan; baris 6-8 = rata-rata mutasi kredit (rumus ke sheet Bank N, kredit setelah netting);
   // baris 13-15 = setoran tunai per bulan (tanpa yang dinetting). Rumus total/rata-rata/rasio template tetap.
   var ST_COLS = ['B', 'C', 'D', 'E', 'F', 'G'], ST_ROWS = 3;
+  var ST_MUT0 = 6, ST_CASH0 = 13; // baris bank pertama di blok mutasi kredit dan blok setoran tunai (template asli)
+
+  // Template ST hanya 3 baris bank. Untuk rekening ke-4 dst. sisipkan `extra` baris di bawah baris 8
+  // (mutasi) dan di bawah baris 15 (setoran), lalu geser baris, merge dan rujukan rumus di sheet ini.
+  // Total (SUM B6:B8 / B13:B15) diperlebar supaya baris baru ikut terhitung.
+  function growST(xml, extra) {
+    if (!extra) return xml;
+    var M_END = ST_MUT0 + ST_ROWS - 1, C_END = ST_CASH0 + ST_ROWS - 1; // 8, 15
+    var mapRow = function (r) { return r + (r > M_END ? extra : 0) + (r > C_END ? extra : 0); };
+    var REF = /('[^']*'!|\[\d+\][A-Za-z0-9_.]+!|[A-Za-z_][A-Za-z0-9_.]*!)?(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(A-Za-z_])/g;
+    var mapF = function (f) {
+      return f.replace(/"[^"]*"|[^"]+/g, function (part) {
+        if (part.charAt(0) === '"') return part;
+        return part.replace(REF, function (m, sh, d1, c, d2, r) { return sh ? m : d1 + c + d2 + mapRow(+r); });
+      });
+    };
+    var mapRange = function (ref) {
+      return ref.split(' ').map(function (a) { return a.replace(/([A-Z]+)(\d+)/g, function (m, c, r) { return c + mapRow(+r); }); }).join(' ');
+    };
+    var a = xml.indexOf('<sheetData'), b = xml.indexOf('</sheetData>');
+    var head = xml.slice(0, a), tail = xml.slice(b);
+    var data = xml.slice(a, b);
+    var tpl = {};
+    var cells = function (rowXml) { return rowXml.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []; };
+    data = data.replace(/<row\b([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g, function (m, attrs, rest, inner) {
+      var r = +/\br="(\d+)"/.exec(attrs)[1];
+      if (r === M_END || r === C_END) tpl[r] = { attrs: attrs, inner: inner || '' };
+      var nr = mapRow(r);
+      var na = attrs.replace(/\br="\d+"/, 'r="' + nr + '"');
+      if (rest === '/>') return '<row' + na + '/>';
+      var body = inner.replace(/(<c\b[^>]*?\br=")([A-Z]+)(\d+)"/g, function (x, p, c, rr) { return p + c + mapRow(+rr) + '"'; })
+        .replace(/(<f\b[^>]*?\bref=")([^"]+)"/g, function (x, p, ref) { return p + mapRange(ref) + '"'; })
+        .replace(/(<f\b[^>]*>)([^<]*)(<\/f>)/g, function (x, o, f, c) { return o + mapF(f) + c; });
+      return '<row' + na + '>' + body + '</row>';
+    });
+    // Baris baru: gaya kolom A..H disalin dari baris bank terakhir template; isi diisi planST.
+    var newRows = function (src, first, avgCol) {
+      var out = '', styles = {};
+      cells(src.inner).forEach(function (c) {
+        var ref = /\br="([A-Z]+)\d+"/.exec(c)[1], s = /\bs="(\d+)"/.exec(c);
+        if (colNum(ref) <= 8) styles[ref] = s ? ' s="' + s[1] + '"' : '';
+      });
+      for (var k = 0; k < extra; k++) {
+        var r = first + k, attrs = src.attrs.replace(/\br="\d+"/, 'r="' + r + '"').replace(/\s+spans="[^"]*"/, '');
+        var body = ['A'].concat(ST_COLS).map(function (c) { return '<c r="' + c + r + '"' + (styles[c] || '') + '/>'; }).join('');
+        body += '<c r="H' + r + '"' + (styles.H || '') + '><f>' + avgCol.replace(/#/g, r) + '</f></c>';
+        out += '<row' + attrs + '>' + body + '</row>';
+      }
+      return out;
+    };
+    var insAfter = function (s, rowNum, add) {
+      var re = new RegExp('<row\\b[^>]*?\\br="' + rowNum + '"[^>]*?(?:/>|>[\\s\\S]*?</row>)'), m = re.exec(s);
+      return s.slice(0, m.index + m[0].length) + add + s.slice(m.index + m[0].length);
+    };
+    if (!tpl[M_END] || !tpl[C_END]) throw new Error('TEMPLATE');
+    data = insAfter(data, M_END, newRows(tpl[M_END], M_END + 1, 'SUM(B#:G#)/6'));
+    data = insAfter(data, C_END + extra, newRows(tpl[C_END], C_END + extra + 1, 'SUM(B#:G#)/6'));
+    // Total per bulan: perlebar rentang SUM sampai baris bank terakhir.
+    ST_COLS.forEach(function (c) {
+      data = data.split('SUM(' + c + ST_MUT0 + ':' + c + M_END + ')').join('SUM(' + c + ST_MUT0 + ':' + c + (M_END + extra) + ')');
+      data = data.split('SUM(' + c + (ST_CASH0 + extra) + ':' + c + (C_END + extra) + ')').join('SUM(' + c + (ST_CASH0 + extra) + ':' + c + (C_END + 2 * extra) + ')');
+    });
+    head = head.replace(/(<dimension ref=")([^"]+)"/, function (x, p, ref) { return p + mapRange(ref) + '"'; })
+      .replace(/(<selection\b[^>]*?\bactiveCell=")([^"]+)"/, function (x, p, ref) { return p + mapRange(ref) + '"'; })
+      .replace(/(<selection\b[^>]*?\bsqref=")([^"]+)"/, function (x, p, ref) { return p + mapRange(ref) + '"'; });
+    tail = tail.replace(/(<mergeCell ref=")([^"]+)"/g, function (x, p, ref) { return p + mapRange(ref) + '"'; })
+      .replace(/(<(?:conditionalFormatting|dataValidation|hyperlink)\b[^>]*?\b(?:sqref|ref)=")([^"]+)"/g, function (x, p, ref) { return p + mapRange(ref) + '"'; })
+      .replace(/(<formula>)([^<]*)(<\/formula>)/g, function (x, o, f, c) { return o + mapF(f) + c; });
+    return head + data + tail;
+  }
+
   function planST(list, warn) {
     var edits = {}, cols = [], stat = { bulan: [], bank: [] };
     var key = function (d) { return d.y * 12 + d.m; };
+    var rows = Math.max(ST_ROWS, list.length), extra = rows - ST_ROWS, cash0 = ST_CASH0 + extra;
     // Kolom bulan: urutan bulan rekening pertama; bulan rekening lain dipetakan ke kolom yang sama.
     monthsOf(list[0]).forEach(function (p) { if (p.start) cols.push(p.start); });
-    list.slice(0, ST_ROWS).forEach(function (res) {
+    list.forEach(function (res) {
       monthsOf(res).forEach(function (p) {
         if (p.start && cols.length < ST_COLS.length && !cols.some(function (c) { return key(c) === key(p.start); })) cols.push(p.start);
       });
@@ -1076,22 +1149,22 @@ if (typeof module !== 'undefined') module.exports = RK;
     cols.sort(function (a, b) { return key(a) - key(b); });
     ST_COLS.forEach(function (c, k) { edits[c + '5'] = cols[k] ? { s: BULAN[cols[k].m - 1] } : { s: '' }; });
     stat.bulan = cols.map(function (c) { return BULAN[c.m - 1] + ' ' + c.y; });
-    if (list.length > ST_ROWS) warn.push('Sheet ST hanya punya ' + ST_ROWS + ' baris bank; rekening ke-' + (ST_ROWS + 1) + ' dst. tidak masuk ke ST.');
     edits.B1 = { s: list[0].meta.name || '' };
-    for (var i = 0; i < ST_ROWS; i++) {
+    for (var i = 0; i < rows; i++) {
       var res = list[i], sheet = "'Bank " + (i + 1) + "'!", st = { nama: '', setoran: [], frek: 0, total: 0 };
       // Baris tanpa rekening dikosongkan juga, termasuk rumus lama yang menunjuk file lain.
-      edits['A' + (6 + i)] = res ? { f: sheet + 'C1' } : { s: '', force: true };
+      edits['A' + (ST_MUT0 + i)] = res ? { f: sheet + 'C1' } : { s: '', force: true };
+      if (i >= ST_ROWS) edits['A' + (cash0 + i)] = { f: 'A' + (ST_MUT0 + i) }; // baris sisipan: nama ikut blok mutasi
       var P = res ? monthsOf(res) : [];
       ST_COLS.forEach(function (c, k) {
         var mo = cols[k], bi = -1;
         if (res && mo) P.forEach(function (p, j) { if (p.start && key(p.start) === key(mo)) bi = j; });
         // Kredit bulan itu = sel H3..H8 di sheet Bank (blok ke-bi), sudah tanpa transaksi yang dinetting.
-        edits[c + (6 + i)] = bi >= 0 ? { f: sheet + 'H' + (3 + bi) } : { n: 0, force: true };
+        edits[c + (ST_MUT0 + i)] = bi >= 0 ? { f: sheet + 'H' + (3 + bi) } : { n: 0, force: true };
         var cash = 0, n = 0;
         if (bi >= 0) res.txns.forEach(function (t) { if (t.period === P[bi].idx && !t.net && isCashDeposit(t)) { cash += t.credit; n++; } });
         cash = Math.round(cash * 100) / 100;
-        edits[c + (13 + i)] = { n: cash };
+        edits[c + (cash0 + i)] = { n: cash };
         if (res) { st.setoran.push(cash); st.frek += n; st.total += cash; }
       });
       if (res) {
@@ -1099,7 +1172,7 @@ if (typeof module !== 'undefined') module.exports = RK;
         st.nama = (res.meta.bank || '') + ' ' + (res.meta.account || ''); st.total = Math.round(st.total * 100) / 100; stat.bank.push(st);
       }
     }
-    return { edits: edits, stat: stat };
+    return { edits: edits, stat: stat, extra: extra };
   }
 
   /* ---------- isi satu rekening ke satu sheet ---------- */
@@ -1237,7 +1310,7 @@ if (typeof module !== 'undefined') module.exports = RK;
           st = pst.stat;
           jobs.push(zip.file(sheets.ST).async('string').then(function (sx) {
             var skipped = [];
-            zip.file(sheets.ST, patchSheet(sx, pst.edits, null, skipped));
+            zip.file(sheets.ST, patchSheet(growST(sx, pst.extra), pst.edits, null, skipped));
             if (skipped.length) warn.push('ST: sel berumus tidak ditimpa: ' + skipped.join(', '));
           }));
         }
