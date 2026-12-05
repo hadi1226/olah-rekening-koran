@@ -24,7 +24,8 @@ Sheet AK diisi dari SLIK OJK (iDeb, PDF digital; `src/slik.js`) kalau ada: tabel
 (revolving: bunga dari plafon; angsuran: anuitas sisa tenor dari baki debet), fasilitas yang di-take over diganti rencana,
 lalu kewajiban MBI/bank lain (D7:D12), limit modal kerja (D17:D18), sales (omset ST!B2) dan worst case dihubungkan
 dengan rumus. SLIK dicek: jumlah baki debet semua fasilitas harus sama dengan Ringkasan Fasilitas di halaman 1.
-Kartu kredit tidak dimasukkan (dilaporkan terpisah). Saat ini lewat bot (`rk.cjs proses` lalu `isi-template ... --rencana`).
+Kartu kredit tidak dimasukkan (dilaporkan terpisah). Posisi piutang/persediaan (`--piutang`, `--stok`) mengisi ARDOH
+(D13 = piutang/sales×30) dan INVDOH (D14 = stok/HPP×30) supaya AR dan INV di AK sama dengan posisi itu. Saat ini lewat bot (`rk.cjs proses` lalu `isi-template ... --rencana`).
 
 Sheet ST (setoran tunai) diisi untuk semua rekening (template punya 3 baris bank; untuk rekening ke-4 dst. baris
 ditambah di blok mutasi dan blok setoran, rumus total/rasio ikut bergeser): nama debitur, bulan, mutasi kredit (rumus ke sheet Bank)

@@ -9,7 +9,7 @@
  *   node rk.cjs contoh <pdf> <bank> [keterangan]        simpan PDF format belum didukung sebagai contoh
  *   node rk.cjs daftar-contoh                           jumlah contoh per bank
  *   node rk.cjs simpan-template <file.xlsx>             simpan template "analisa rekening koran" (sheet Bank 1..10)
- *   node rk.cjs isi-template <folder> [folder ...] [--rencana '<json>'] [--bank <bank sendiri>]
+ *   node rk.cjs isi-template <folder> [folder ...] [--rencana '<json>'] [--bank <bank sendiri>] [--piutang <Rp>] [--stok <Rp>]
  *                                                       isi template: folder rekening ke-1 = Bank 1, dst. (hanya transaksi tanpa
  *                                                       netting); folder SLIK (hasil "proses" PDF SLIK) mengisi tabel kewajiban AK
  *   node rk.cjs daftar-pembaca                          pembaca bank tambahan dan statusnya
@@ -261,7 +261,7 @@ function bacaRencana(teks) {
 async function isiTemplate(args) {
   const folders = [], opt = {};
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--rencana' || args[i] === '--bank') opt[args[i].slice(2)] = args[++i];
+    if (['--rencana', '--bank', '--piutang', '--stok'].includes(args[i])) opt[args[i].slice(2)] = args[++i];
     else folders.push(args[i]);
   }
   let rencana;
@@ -288,7 +288,11 @@ async function isiTemplate(args) {
   if (!list.length) return out({ ok: false, error: 'FOLDER_KOSONG', pesan: 'Sebutkan minimal satu folder rekening koran (SLIK saja tidak cukup).' });
   if (rencana.length && !sliks.length) return out({ ok: false, error: 'TANPA_SLIK', pesan: 'Rencana fasilitas butuh folder SLIK (tabel kewajiban AK).' });
   const kewajiban = sliks.length ? RKS.kewajiban(sliks, { bankSendiri: opt.bank, rencana }) : null;
-  try { r = await RKT.fill(require('jszip'), fs.readFileSync(TEMPLATE()), list, { type: 'nodebuffer', kewajiban }); }
+  // Posisi piutang dan persediaan (Rp) untuk ARDOH/INVDOH di sheet AK; boleh pakai titik ribuan / ",-".
+  const rupiah = v => v == null ? null : Number(String(v).trim().replace(/,(-|\d{1,2})?$/, '').replace(/[^\d]/g, '')) || null;
+  const keuangan = { piutang: rupiah(opt.piutang), stok: rupiah(opt.stok) };
+  if ((opt.piutang && !keuangan.piutang) || (opt.stok && !keuangan.stok)) return out({ ok: false, error: 'ANGKA', pesan: 'Angka --piutang / --stok tidak terbaca. Contoh: --piutang 12375041765 --stok 8713762894' });
+  try { r = await RKT.fill(require('jszip'), fs.readFileSync(TEMPLATE()), list, { type: 'nodebuffer', kewajiban, keuangan }); }
   catch (e) {
     const m = String(e && e.message || e);
     if (m === 'TEMPLATE') return out({ ok: false, error: 'TEMPLATE', pesan: 'Template tersimpan rusak atau bukan template analisa; kirim ulang templatenya.' });

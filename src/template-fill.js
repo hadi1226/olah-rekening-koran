@@ -248,9 +248,13 @@
   // D17/D18 (limit modal kerja), D2 (sales = omset ST!B2) dan bagian worst case dihubungkan dengan rumus.
   var AK_ROW0 = 24, AK_ROWS = 5;
   function juta(v) { return Math.round((v || 0) / 1e4) / 100; }
-  function planAK(kw, stExtra) {
-    var rows = kw.baris, n = Math.max(AK_ROWS, rows.length), extra = n - AK_ROWS, edits = {}, at = function (r) { return r > AK_ROW0 + AK_ROWS - 2 ? r + extra : r; };
+  // keu = { piutang, stok } (Rp, posisi terakhir): ARDOH D13 = piutang/sales*30 dan INVDOH D14 = stok/HPP*30,
+  // sehingga AR (L14 = D13*I2/30) dan INV (L15 = D14*I3/30) sama dengan posisi yang diberikan.
+  function planAK(kw, stExtra, keu) {
+    kw = kw || { baris: [], dikeluarkan: [], catatan: [], bankSendiri: '' };
+    var tabel = kw.baris.length > 0, rows = kw.baris, n = Math.max(AK_ROWS, rows.length), extra = n - AK_ROWS, edits = {}, at = function (r) { return r > AK_ROW0 + AK_ROWS - 2 ? r + extra : r; };
     var grp = { D7: [], D8: [], D9: [], D10: [], D11: [], D12: [], D17: [], D18: [] }, stat = { baris: [], total: 0, dikeluarkan: kw.dikeluarkan, catatan: kw.catatan, bankSendiri: kw.bankSendiri };
+    if (!tabel) { n = 0; extra = 0; stat = null; }
     for (var i = 0; i < n; i++) {
       var r = AK_ROW0 + i, b = rows[i];
       edits['B' + r] = { n: i + 1 };
@@ -270,8 +274,18 @@
       stat.baris.push({ no: i + 1, atasNama: b.atasNama, bank: b.bank, fasilitas: b.fasilitas, nilaiJuta: F, bunga: b.bunga, sisaBulan: ang ? sisa : null, kewajibanJuta: Math.round(cicil * 100) / 100, kelompok: key, usulan: !!b.usulan });
       stat.total += cicil;
     }
-    stat.total = Math.round(stat.total * 100) / 100;
-    Object.keys(grp).forEach(function (k) { edits[k] = grp[k].length ? { f: grp[k].join('+') } : { n: 0, force: true }; });
+    if (tabel) {
+      stat.total = Math.round(stat.total * 100) / 100;
+      Object.keys(grp).forEach(function (k) { edits[k] = grp[k].length ? { f: grp[k].join('+') } : { n: 0, force: true }; });
+    }
+    if (keu && (keu.piutang > 0 || keu.stok > 0)) {
+      var kst = { piutangJuta: null, stokJuta: null };
+      if (keu.piutang > 0) { kst.piutangJuta = juta(keu.piutang); edits.D13 = { f: kst.piutangJuta + '/D2*30' }; }
+      if (keu.stok > 0) { kst.stokJuta = juta(keu.stok); edits.D14 = { f: kst.stokJuta + '/I3*30' }; }
+      edits['D' + at(45)] = { f: 'D13' }; edits['D' + at(46)] = { f: 'D14' };
+      stat = stat || { baris: [], total: 0, dikeluarkan: [], catatan: [], bankSendiri: '' };
+      stat.keuangan = kst;
+    }
     edits.D2 = { f: 'ST!B2/1000000' };
     // Worst case: sales = omset worst case di ST (baris 21 template, bergeser 2x baris bank tambahan ST)
     edits['D' + at(34)] = { f: 'ST!H' + (21 + 2 * (stExtra || 0)) + '/1000000' };
@@ -421,10 +435,11 @@
           }));
         }
         var ak = null;
-        if (opts.kewajiban && opts.kewajiban.baris.length) {
-          if (!sheets.AK) warn.push('Sheet "AK" tidak ada di template; tabel kewajiban SLIK tidak diisi.');
+        var keu = opts.keuangan && (opts.keuangan.piutang > 0 || opts.keuangan.stok > 0) ? opts.keuangan : null;
+        if ((opts.kewajiban && opts.kewajiban.baris.length) || keu) {
+          if (!sheets.AK) warn.push('Sheet "AK" tidak ada di template; sheet AK tidak diisi.');
           else {
-            var pak = planAK(opts.kewajiban, st ? pst.extra : 0);
+            var pak = planAK(opts.kewajiban, st ? pst.extra : 0, keu);
             ak = pak.stat;
             jobs.push(zip.file(sheets.AK).async('string').then(function (sx) {
               var skipped = [];
