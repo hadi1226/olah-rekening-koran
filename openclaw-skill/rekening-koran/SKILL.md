@@ -115,6 +115,13 @@ Pengguna punya template Excel analisa (sheet Bank 1, Bank 2, ..., Total, Rekapt)
   5. Ingatkan: buka di Excel (rumus dihitung ulang otomatis). Sheet AK: sales = omset ST, asumsi HPP % dan biaya penjualan % tetap dari template dan perlu diisi analis (hari piutang/persediaan juga, kecuali `--piutang`/`--stok` dipakai); baris kewajiban pihak terkait bisa dihapus kalau tidak dihitung. Netting otomatis — kalau perlu ubah netting per transaksi, pakai aplikasi web lalu tombol "Isi template analisa…".
 - Template berisi data debitur lain: jangan dikirim ke siapa pun selain pengirimnya, dan jangan dibaca/diringkas isinya kecuali diminta.
 
+## 3b. Proposal RSME (Word "Standard Penyajian Proposal")
+
+- *File .docx masuk* dan pengguna bilang itu template proposal (atau namanya "STANDARD PENYAJIAN PROPOSAL"): `rk simpan-proposal "<path docx>"`.
+- *"buat proposal" / "isi proposal" / revisi proposal*: **baca dulu `proposal.md` di folder skill ini** (`cat <folder skill>/proposal.md`) dan ikuti seluruhnya. Pengisian hanya lewat `rk peta-proposal` dan `rk isi-proposal <konten.json> --nama "..."`; jangan menulis skrip pengisi Word sendiri (di /tmp atau di mana pun).
+- File konten JSON ditulis di folder kerja sementara (mis. `/tmp/rk-proposal/`), bukan di folder skill atau memory. Hasil Word dan `konten.json` tersimpan di folder data (ikut retensi dan `rk hapus`).
+- Proposal contoh dari pengguna (proposal debitur lain yang sudah jadi) hanya untuk mempelajari gaya; jangan menyalin data/kalimat khusus debitur lain ke proposal baru.
+
 ## 4. Format balasan WhatsApp
 
 - *tebal* satu bintang, _miring_ garis bawah; jangan pakai #, tabel markdown, atau **dua bintang**.

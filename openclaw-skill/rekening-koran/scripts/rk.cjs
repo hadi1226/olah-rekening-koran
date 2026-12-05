@@ -12,6 +12,9 @@
  *   node rk.cjs isi-template <folder> [folder ...] [--rencana '<json>'] [--bank <bank sendiri>] [--piutang <Rp>] [--stok <Rp>]
  *                                                       isi template: folder rekening ke-1 = Bank 1, dst. (hanya transaksi tanpa
  *                                                       netting); folder SLIK (hasil "proses" PDF SLIK) mengisi tabel kewajiban AK
+ *   node rk.cjs simpan-proposal <file.docx>             simpan template Word "Standard Penyajian Proposal RSME"
+ *   node rk.cjs peta-proposal                           daftar tabel (nomor, isi sel) dan paragraf template proposal
+ *   node rk.cjs isi-proposal <konten.json> [--nama <judul>]  isi template proposal (lihat proposal.md) -> Word
  *   node rk.cjs daftar-pembaca                          pembaca bank tambahan dan statusnya
  *   node rk.cjs uji-pembaca <file.js> <bank>            uji pembaca tambahan ke semua PDF contoh bank itu
  *   node rk.cjs aktifkan-pembaca <file.js> <bank>       uji lalu aktifkan kalau lolos di semua contoh
@@ -199,14 +202,14 @@ function bersihkan(arg) {
 }
 
 function daftar() {
-  const all = folderData().sort().reverse(), isTpl = d => /-template-analisa$/.test(d);
+  const all = folderData().sort().reverse(), isTpl = d => /-(template-analisa|proposal)$/.test(d);
   const isSlik = d => fs.existsSync(path.join(d, 'slik.json'));
   const ring = dir => { const f = path.join(dir, 'ringkasan.txt'); return fs.existsSync(f) ? fs.readFileSync(f, 'utf8').trim() : ''; };
   const rekening = all.filter(d => !isTpl(d) && !isSlik(d)).map(dir => ({ folder: dir, data: path.join(dir, 'data.txt'), bisaTemplate: fs.existsSync(path.join(dir, 'res.json')), ringkasan: ring(dir) }));
   const slik = all.filter(isSlik).map(dir => ({ folder: dir, ringkasan: ring(dir) }));
   // Hasil "isi-template" sebelumnya (berisi data beberapa rekening; ikut retensi dan "hapus").
   const templateTerisi = all.filter(isTpl);
-  out({ ok: true, rekening, slik, templateTerisi, adaTemplate: fs.existsSync(TEMPLATE()) });
+  out({ ok: true, rekening, slik, templateTerisi, adaTemplate: fs.existsSync(TEMPLATE()), adaTemplateProposal: fs.existsSync(TEMPLATE_PROPOSAL()) });
 }
 
 function hapus(target) {
@@ -310,6 +313,50 @@ async function isiTemplate(args) {
   out({ ok: true, excel: file, kirim, laporan: r.laporan, setoranTunai: r.st, kewajibanAK: r.ak, peringatan: r.peringatan });
 }
 
+/* ---------- proposal Word (Standard Penyajian Proposal RSME) ---------- */
+// Template Word disimpan terpisah (dokumen internal bank): diblok git seperti template analisa.
+const TEMPLATE_PROPOSAL = () => path.join(templateDir(), 'proposal.docx');
+
+async function simpanProposal(docx) {
+  if (!docx || !fs.existsSync(docx)) return out({ ok: false, error: 'FILE_TIDAK_ADA', pesan: 'File template proposal tidak ditemukan: ' + docx });
+  const RKP = require('../lib/proposal-fill.js');
+  let p;
+  try { p = await RKP.peta(require('jszip'), fs.readFileSync(docx)); } catch { return out({ ok: false, error: 'BUKAN_DOCX', pesan: 'File ini bukan Word .docx yang bisa dibaca.' }); }
+  if (!p.paragraf.some(t => /INFORMASI HASIL SLIK CHECKING/.test(t))) return out({ ok: false, error: 'TEMPLATE', pesan: 'Ini bukan template Standard Penyajian Proposal: bagian "INFORMASI HASIL SLIK CHECKING" tidak ada.' });
+  fs.copyFileSync(docx, TEMPLATE_PROPOSAL());
+  out({ ok: true, template: TEMPLATE_PROPOSAL(), jumlahTabel: p.tabel.length, namaAsli: path.basename(docx) });
+}
+
+async function petaProposal() {
+  if (!fs.existsSync(TEMPLATE_PROPOSAL())) return out({ ok: false, error: 'BELUM_ADA_TEMPLATE', pesan: 'Template proposal belum disimpan. Kirim file Word template-nya dulu.' });
+  const p = await require('../lib/proposal-fill.js').peta(require('jszip'), fs.readFileSync(TEMPLATE_PROPOSAL()));
+  out(Object.assign({ ok: true, template: TEMPLATE_PROPOSAL() }, p));
+}
+
+async function isiProposal(args) {
+  let konten = null, nama = null;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--nama') nama = args[++i];
+    else if (!konten) konten = args[i];
+  }
+  if (!fs.existsSync(TEMPLATE_PROPOSAL())) return out({ ok: false, error: 'BELUM_ADA_TEMPLATE', pesan: 'Template proposal belum disimpan. Kirim file Word template-nya dulu.' });
+  if (!konten || !fs.existsSync(konten)) return out({ ok: false, error: 'FILE_TIDAK_ADA', pesan: 'File konten JSON tidak ditemukan: ' + konten });
+  let k;
+  try { k = JSON.parse(fs.readFileSync(konten, 'utf8')); } catch (e) { return out({ ok: false, error: 'JSON', pesan: 'Konten bukan JSON yang valid: ' + e.message }); }
+  const r = await require('../lib/proposal-fill.js').isi(require('jszip'), fs.readFileSync(TEMPLATE_PROPOSAL()), k);
+  const d = new Date();
+  const dir = path.join(DATA_DIR, `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}-proposal`);
+  fs.mkdirSync(dir, { recursive: true });
+  const bersih = s => String(s).replace(/[\\/:*?"<>|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const name = (nama ? bersih(nama) : `Proposal RSME ${p2(d.getDate())}-${p2(d.getMonth() + 1)}-${d.getFullYear()}`) + '.docx', file = path.join(dir, name);
+  fs.writeFileSync(file, r.data);
+  // Konten ikut disimpan supaya revisi berikutnya cukup mengubah sebagian lalu isi ulang.
+  fs.copyFileSync(konten, path.join(dir, 'konten.json'));
+  const kirim = salinKeluar(file, name);
+  fs.writeFileSync(path.join(dir, 'sumber.json'), JSON.stringify({ kirim }) + '\n');
+  out({ ok: true, word: file, kirim, konten: path.join(dir, 'konten.json'), laporan: r.laporan });
+}
+
 function slugBank(bank) { return String(bank || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30); }
 function pdfContoh(bank) {
   const dir = path.join(contohDir(), slugBank(bank));
@@ -342,9 +389,12 @@ const [cmd, a1, a2, ...rest] = process.argv.slice(2);
   else if (cmd === 'daftar-contoh') daftarContoh();
   else if (cmd === 'simpan-template') await simpanTemplate(a1);
   else if (cmd === 'isi-template') await isiTemplate([a1, a2, ...rest].filter(Boolean));
+  else if (cmd === 'simpan-proposal') await simpanProposal(a1);
+  else if (cmd === 'peta-proposal') await petaProposal();
+  else if (cmd === 'isi-proposal') await isiProposal([a1, a2, ...rest].filter(Boolean));
   else if (cmd === 'daftar-pembaca') out({ ok: true, folder: PEMBACA_DIR, pembaca: PEMBACA, bawaan: ['BNI Transaction Inquiry', 'CIMB Niaga Account Statement', 'Bank Index Mutasi Rekening'] });
   else if (cmd === 'uji-pembaca') await ujiAtauAktifkan(a1, a2, false);
   else if (cmd === 'aktifkan-pembaca') await ujiAtauAktifkan(a1, a2, true);
   else if (cmd === 'nonaktifkan-pembaca') nonaktifkan(a1);
-  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh | simpan-template <xlsx> | isi-template <folder...> | daftar-pembaca | uji-pembaca <js> <bank> | aktifkan-pembaca <js> <bank> | nonaktifkan-pembaca <js>' });
+  else out({ ok: false, error: 'PERINTAH', pesan: 'Pakai: proses <pdf> [ALL|SME|BB|CONVERT] | daftar | hapus <folder|semua> | bersihkan [hari] | contoh <pdf> <bank> [keterangan] | daftar-contoh | simpan-template <xlsx> | isi-template <folder...> | simpan-proposal <docx> | peta-proposal | isi-proposal <konten.json> [--nama <judul>] | daftar-pembaca | uji-pembaca <js> <bank> | aktifkan-pembaca <js> <bank> | nonaktifkan-pembaca <js>' });
 })().catch(e => { out({ ok: false, error: 'ERROR', pesan: String(e && e.message || e) }); process.exitCode = 1; });
