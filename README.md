@@ -5,7 +5,7 @@ Data_Ori, Data_SME (+ sheet per bulan), Data_BB, SRH, netting otomatis dan rekap
 Semua proses berjalan di browser; PDF tidak di-upload ke server mana pun.
 
 ## Struktur
-- `src/core.js`: pembaca PDF (BNI Transaction Inquiry, CIMB Niaga Account Statement, Bank Index Mutasi Rekening; `RK.parse` memilih otomatis), aturan counterparty, netting, negative info, dan pembuat Excel (ExcelJS).
+- `src/core.js`: pembaca PDF (BNI Transaction Inquiry, CIMB Niaga Account Statement, Bank Index Mutasi Rekening, BCA Laporan Mutasi Rekening; `RK.parse` memilih otomatis), aturan counterparty, netting, negative info, dan pembuat Excel (ExcelJS).
 - `src/template.html`: tampilan (tab ePDF, Convert Result, PDF Template).
 - `build.py`: menggabungkan core.js ke template.html menjadi `index.html`.
 - `test/run-test.js`: uji di Node terhadap satu PDF, hasilnya Excel untuk ALL/SME/BB/CONVERT.

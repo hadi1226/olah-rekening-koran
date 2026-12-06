@@ -319,11 +319,111 @@ var RK = (function () {
     if (t.cp === 'JASA GIRO/BUNGA') r = 'Jasa giro/bunga';
     else if (t.cp === 'PAJAK (PPH)') r = 'Pajak';
     else if (t.cp === 'BIAYA ADMIN REKENING') r = 'Biaya admin';
+    else if (t.cp === 'BIAYA TRANSFER') r = 'Biaya transaksi';
     else if (t.cpAcct && t.cpAcct === meta.account) r = 'Rekening sendiri';
-    else if (hk && t.cp.replace(/^PT\s+/, '').indexOf(hk) === 0) { r = 'Pindah buku rek. sendiri'; t.cp = meta.name.replace(/^PT\.?\s*/i, '').toUpperCase() + ' (REK SENDIRI)'; }
+    else if (hk && t.cp.replace(/^(?:PT|CV)\.?\s+/, '').indexOf(hk) === 0) { r = 'Pindah buku rek. sendiri'; t.cp = meta.name.replace(/^(?:PT|CV)\.?\s*/i, '').replace(/\s+(?:PT|CV)$/i, '').toUpperCase() + ' (REK SENDIRI)'; }
     else if (/REVERSAL|KOREKSI|PEMBATALAN/.test(D)) r = 'Koreksi/reversal';
     t.netReason = r; t.net = !!r;
     t.neg = /TOLAK|RETUR|DENDA|PENALT|TUNGGAKAN|OVERDRAFT|INSUFFICIENT|DISHONOU?R/.test(D);
+  }
+
+  /* ---------- BCA "Laporan Mutasi Rekening" (e-statement Tahapan/Giro) ---------- */
+  // Satu PDF bisa berisi beberapa bulan; tiap bulan diakhiri ringkasan SALDO AWAL / MUTASI CR / MUTASI DB / SALDO AKHIR.
+  // Saldo tidak tercetak di setiap baris (hanya sebagian, mis. akhir hari / halaman): baris tanpa saldo tetap
+  // terperiksa lewat saldo tercetak berikutnya dan saldo akhir bulan (res.saldoJarang).
+  var BULAN_ID = { JANUARI: 1, FEBRUARI: 2, MARET: 3, APRIL: 4, MEI: 5, JUNI: 6, JULI: 7, AGUSTUS: 8, SEPTEMBER: 9, OKTOBER: 10, NOVEMBER: 11, DESEMBER: 12 };
+  function isBCA(pages) {
+    var t = pages.slice(0, 1).map(function (p) { return p.items.map(function (i) { return i.s; }).join(' '); }).join(' ');
+    return /B\s*C\s*A\s*b\s*e\s*r\s*h\s*a\s*k/.test(t) && /NO\. REKENING/.test(t) && /PERIODE/.test(t) && /KETERANGAN/.test(t) && /MUTASI/.test(t);
+  }
+  function parseBCA(pages) {
+    var periods = [], byKey = {}, txns = [], meta = null, issues = [], last = null;
+    pages.forEach(function (pg, pi) {
+      var sx = (pg.width || 595) / 595, it = pg.items;
+      var val = function (lab) {
+        var l = it.find(function (i) { return i.s === lab && i.x > 280 * sx && i.x < 400 * sx; });
+        var v = l && it.filter(function (i) { return Math.abs(i.y - l.y) < 2.5 * sx && i.x > 425 * sx; }).sort(function (a, b) { return a.x - b.x; });
+        return v ? v.map(function (i) { return i.s; }).join(' ').replace(/\s*\/\s*/g, '/').trim() : '';
+      };
+      var per = /^([A-Z]+)\s+(\d{4})$/.exec(val('PERIODE')), hdr = it.find(function (i) { return i.s === 'TANGGAL' && i.x < 80 * sx; });
+      if (!per || !BULAN_ID[per[1]] || !hdr) return;
+      var acct = val('NO. REKENING');
+      if (!meta) {
+        var lr = it.find(function (i) { return i.s === 'NO. REKENING'; });
+        var nm = lr && it.find(function (i) { return Math.abs(i.y - lr.y) < 2.5 * sx && i.x < 200 * sx; });
+        var jenis = it.find(function (i) { return /^REKENING\s/.test(i.s) && i.y < hdr.y; });
+        meta = { account: acct, name: nm ? nm.s.trim() : '', currency: val('MATA UANG') || 'IDR', bank: 'BCA', jenis: jenis ? jenis.s.trim() : '' };
+      } else if (acct && acct !== meta.account) issues.push('hal ' + (pi + 1) + ': nomor rekening berbeda (' + acct + ')');
+      var y = +per[2], m = BULAN_ID[per[1]], k = per[2] + '-' + m;
+      var cur = byKey[k];
+      if (!cur) {
+        var endD = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        cur = byKey[k] = { start: { y: y, m: m, d: 1 }, end: { y: y, m: m, d: endD }, begin: null, totDebit: null, totCredit: null, endBal: null, idx: periods.length };
+        periods.push(cur); last = null;
+      }
+      var body = it.filter(function (i) { return i.y > hdr.y + 3 * sx && !/^Bersambung ke halaman/.test(i.s); }).sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+      var lines = [];
+      body.forEach(function (i) { var L = lines[lines.length - 1]; if (L && Math.abs(L.y - i.y) <= 1.5 * sx) L.items.push(i); else lines.push({ y: i.y, items: [i] }); });
+      var ringkasan = false;
+      lines.forEach(function (L) {
+        var its = L.items, lab = its.find(function (i) { return i.x > 150 * sx && i.x < 300 * sx && /^(SALDO AWAL|MUTASI CR|MUTASI DB|SALDO AKHIR)$/.test(i.s); });
+        if (lab && its.some(function (i) { return i.s === ':'; })) {
+          ringkasan = true;
+          var v = its.filter(function (i) { return i.x > lab.x + 60 * sx && AMT.test(i.s); }).sort(function (a, b) { return a.x - b.x; })[0];
+          if (v) cur[{ 'SALDO AWAL': 'begin', 'MUTASI CR': 'totCredit', 'MUTASI DB': 'totDebit', 'SALDO AKHIR': 'endBal' }[lab.s]] = num(v.s);
+          return;
+        }
+        if (ringkasan) return;
+        var dt = its.find(function (i) { return i.x < 80 * sx && /^\d{2}\/\d{2}$/.test(i.s); });
+        var amts = its.filter(function (i) { return i.x > 330 * sx && AMT.test(i.s); });
+        var nom = amts.find(function (i) { return (i.x + i.w / 2) / sx < 480; }), bal = amts.find(function (i) { return (i.x + i.w / 2) / sx >= 480; });
+        var db = its.some(function (i) { return i.s === 'DB' && i.x > 420 * sx && i.x < 490 * sx; });
+        var desc = its.filter(function (i) { return i.x >= 80 * sx && i.x < 300 * sx; }).map(function (i) { return i.s; }).join(' ').replace(/\s+/g, ' ').trim();
+        var cbg = its.find(function (i) { return i.x >= 300 * sx && i.x < 340 * sx && /^\d{3,4}$/.test(i.s); });
+        if (dt) {
+          var d = /^(\d{2})\/(\d{2})$/.exec(dt.s), date = { y: +d[2] > m ? y - 1 : y, m: +d[2], d: +d[1] };
+          if (/^SALDO AWAL$/.test(desc) && !nom) { if (bal && cur.begin == null) cur.begin = num(bal.s); last = null; return; }
+          var amount = nom ? num(nom.s) : 0, dc = nom ? (db ? 'D' : 'C') : '';
+          last = { page: pi + 1, period: cur.idx, date: date, time: '', branch: cbg ? cbg.s : '', journal: '', descLines: desc ? [desc] : [],
+            debit: dc === 'D' ? amount : 0, credit: dc === 'C' ? amount : 0, dc: dc, balance: bal ? num(bal.s) : null };
+          txns.push(last);
+          if (!nom) issues.push('hal ' + (pi + 1) + ': baris tanpa nominal: ' + desc.slice(0, 60));
+        } else if (last && last.period === cur.idx) {
+          if (desc) last.descLines.push(desc);
+          if (bal && last.balance === null && !nom) last.balance = num(bal.s);
+        }
+      });
+    });
+    if (!periods.length || !txns.length) throw new Error('FORMAT');
+    periods.forEach(function (p) {
+      if (p.begin == null || p.totDebit == null || p.totCredit == null || p.endBal == null) issues.push('Ringkasan ' + periodLabel(p) + ' tidak lengkap (halaman terakhir bulan itu tidak ada?)');
+      p.begin = p.begin || 0; p.totDebit = p.totDebit || 0; p.totCredit = p.totCredit || 0;
+    });
+    var cnt = {};
+    txns.forEach(function (t) { cnt[t.period] = (cnt[t.period] || 0) + 1; t.no = cnt[t.period]; t.desc = t.descLines.join(' | '); });
+    var res = { meta: meta, periods: periods, txns: txns, issues: issues, saldoJarang: true };
+    res.txns.forEach(function (t) { enrichGeneric(t, res.meta, cpBCA(t), ''); });
+    res.checks = validate(res);
+    return res;
+  }
+  function cpBCA(t) {
+    var L = t.descLines, l0 = (L[0] || '').toUpperCase(), d = t.desc.toUpperCase(), m;
+    if (/^PAJAK/.test(l0)) return 'PAJAK (PPH)';
+    if (/^BUNGA|JASA GIRO/.test(l0)) return 'JASA GIRO/BUNGA';
+    if (/^BIAYA ADM|^BIAYA ADMIN/.test(l0)) return 'BIAYA ADMIN REKENING';
+    if (/^SETORAN|SETOR TUNAI/.test(l0)) return 'SETOR TUNAI';
+    if (/^TARIKAN|TARIK TUNAI|^TARIKAN ATM/.test(l0)) return 'TARIK TUNAI';
+    if ((m = /MID\s*:\s*(\d+)/.exec(d))) return 'SETTLEMENT EDC/QRIS MID ' + m[1];
+    if (/BIF BIAYA TXN/.test(l0)) return 'BIAYA TRANSFER';
+    // BI-FAST: [jenis, kode bank, NAMA, berita?]
+    if (/^BI-FAST/.test(l0) && L[2] && /[A-Za-z]{2}/.test(L[2])) return L[2].toUpperCase().replace(TITLES, '').trim().slice(0, 45);
+    // Nama lawan transaksi biasanya baris terakhir yang berisi huruf (bukan kode referensi / angka).
+    for (var i = L.length - 1; i >= 1; i--) {
+      var s = L[i].replace(/\s+/g, ' ').trim();
+      if (!/[A-Za-z]{2}/.test(s) || /^\d[\d.,]*$/.test(s) || /\/FT[A-Z]+\/|^BIF TRANSFER|^DR \d+$|^MID\b|^\d{4}\/[A-Z]/.test(s)) continue;
+      return s.toUpperCase().replace(TITLES, '').slice(0, 45);
+    }
+    return l0.slice(0, 45);
   }
 
   /* ---------- pembaca tambahan (dibuat lewat bot, aktif hanya setelah lolos cek saldo) ---------- */
@@ -357,6 +457,7 @@ var RK = (function () {
   function parse(pages) {
     if (isCIMB(pages)) return parseCIMB(pages);
     if (isIndex(pages)) return parseIndex(pages);
+    if (isBCA(pages)) return parseBCA(pages);
     // BNI dulu (pembaca bawaan); pembaca tambahan hanya dicoba untuk PDF yang tidak dikenali.
     try { return parseBNI(pages); } catch (e) { if (!e || e.message !== 'FORMAT') throw e; }
     for (var k = 0; k < extraParsers.length; k++) {
@@ -439,10 +540,11 @@ var RK = (function () {
       res.txns.forEach(function (t, i) {
         if (t.period !== p.idx) return;
         n++; bal = r2(bal - t.debit + t.credit); d += t.debit; k += t.credit;
+        if (t.balance === null && res.saldoJarang && t.date && t.dc) return;
         if (t.balance === null || Math.abs(bal - t.balance) > 0.005 || !t.date || !t.dc) { c.balanceOk = false; c.badRows.push(i); bal = t.balance === null ? bal : t.balance; }
       });
       // Saldo akhir hanya dicek kalau PDF mencantumkannya (CIMB); BNI tidak punya baris saldo akhir.
-      var endOk = p.endBal == null || Math.abs(r2(p.begin - d + k) - p.endBal) < 0.01;
+      var endOk = p.endBal == null ? !res.saldoJarang : Math.abs(r2(p.begin - d + k) - p.endBal) < 0.01;
       c.periods.push({ idx: p.idx, n: n, debitOk: Math.abs(r2(d) - p.totDebit) < 0.01, creditOk: Math.abs(r2(k) - p.totCredit) < 0.01, endOk: endOk, debit: r2(d), credit: r2(k) });
     });
     c.totalsOk = c.periods.every(function (p) { return p.debitOk && p.creditOk && p.endOk; });
@@ -734,6 +836,6 @@ var RK = (function () {
   function uniqSorted(a) { var s = {}; a.forEach(function (x) { if (x) s[x] = 1; }); return Object.keys(s).sort(function (x, y) { return x.localeCompare(y); }); }
   function fmtD(d) { return d ? ('0' + d.d).slice(-2) + '/' + ('0' + d.m).slice(-2) + '/' + d.y : ''; }
 
-  return { extractPages: extractPages, parse: parse, parseBNI: parseBNI, parseCIMB: parseCIMB, isCIMB: isCIMB, parseIndex: parseIndex, isIndex: isIndex, addParser: addParser, finishExtra: finishExtra, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
+  return { extractPages: extractPages, parse: parse, parseBNI: parseBNI, parseCIMB: parseCIMB, isCIMB: isCIMB, parseIndex: parseIndex, isIndex: isIndex, parseBCA: parseBCA, isBCA: isBCA, addParser: addParser, finishExtra: finishExtra, buildWorkbook: buildWorkbook, summary: summary, validate: validate, periodLabel: periodLabel, fmtD: fmtD, netRule: netRule, BULAN: BULAN };
 })();
 if (typeof module !== 'undefined') module.exports = RK;
